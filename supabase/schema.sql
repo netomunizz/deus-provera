@@ -1,0 +1,304 @@
+-- =====================================================================
+--  Sistema Lanchonete — banco de dados (Supabase / PostgreSQL)
+--  Cole tudo no "SQL Editor" do Supabase e clique em "Run".
+--  Pode rodar de novo sem problema (é idempotente).
+-- =====================================================================
+
+create extension if not exists pgcrypto with schema extensions;
+
+-- ---------------------------------------------------------------------
+--  Tabelas
+-- ---------------------------------------------------------------------
+create table if not exists public.profiles (
+  id         uuid primary key references auth.users(id) on delete cascade,
+  username   text unique not null,
+  nome       text not null default '',
+  papel      text check (papel in ('admin','caixa','garcom','cozinha')),
+  ativo      boolean not null default true,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.produtos (
+  id         uuid primary key default gen_random_uuid(),
+  nome       text not null,
+  preco      numeric(10,2) not null default 0,
+  emoji      text default '🍽️',
+  imagem_url text,
+  grupos     jsonb not null default '[]'::jsonb,
+  ativo      boolean not null default true,
+  ordem      int not null default 0,
+  demo       boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.clientes (
+  id         uuid primary key default gen_random_uuid(),
+  nome       text not null,
+  telefone   text,
+  obs        text,
+  demo       boolean not null default false,
+  created_at timestamptz not null default now()
+);
+
+create table if not exists public.caixas (
+  id               uuid primary key default gen_random_uuid(),
+  aberto_em        timestamptz not null default now(),
+  aberto_por       text,
+  troco_inicial    numeric(10,2) not null default 0,
+  fechado_em       timestamptz,
+  fechado_por      text,
+  dinheiro_contado numeric(10,2),
+  resumo           jsonb,
+  obs              text
+);
+
+create table if not exists public.pedidos (
+  id              uuid primary key default gen_random_uuid(),
+  numero          int,
+  dia             date,
+  cliente_id      uuid references public.clientes(id) on delete set null,
+  cliente_nome    text,
+  mesa            text,
+  obs             text,
+  itens           jsonb not null default '[]'::jsonb,
+  status          text not null default 'novo'
+                  check (status in ('novo','preparo','pronto','entregue','cancelado')),
+  criado_em       timestamptz not null default now(),
+  criado_por      text,
+  pronto_em       timestamptz,
+  entregue_em     timestamptz,
+  entregue_por    text,
+  cancelado_em    timestamptz,
+  cancelado_por   text,
+  subtotal        numeric(10,2) not null default 0,
+  desconto        numeric(10,2) not null default 0,
+  total           numeric(10,2) not null default 0,
+  pago            boolean not null default false,
+  pago_em         timestamptz,
+  pago_por        text,
+  caixa_id        uuid references public.caixas(id) on delete set null,
+  pagamentos      jsonb not null default '[]'::jsonb,
+  troco           numeric(10,2) not null default 0
+);
+
+-- grupo do produto (Acarajé, Pastel, Refrigerantes...)
+alter table public.produtos add column if not exists categoria text not null default '';
+-- reajuste de preço agendado: no dia reajuste_em o preço passa a ser reajuste_preco
+alter table public.produtos add column if not exists reajuste_preco numeric(10,2);
+alter table public.produtos add column if not exists reajuste_em date;
+-- comandas recebidas juntas no caixa compartilham este código
+alter table public.pedidos add column if not exists pagamento_grupo text;
+-- delivery: tipo da comanda, endereço e andamento da entrega
+alter table public.pedidos add column if not exists tipo text not null default 'local';
+alter table public.pedidos add column if not exists endereco text;
+alter table public.pedidos add column if not exists entrega text;
+alter table public.pedidos add column if not exists saiu_em timestamptz;
+alter table public.pedidos add column if not exists concluido_em timestamptz;
+
+create index if not exists pedidos_criado_idx on public.pedidos (criado_em);
+create index if not exists pedidos_pago_idx   on public.pedidos (pago_em);
+create index if not exists pedidos_caixa_idx  on public.pedidos (caixa_id);
+create index if not exists pedidos_dia_idx    on public.pedidos (dia, numero);
+
+-- ---------------------------------------------------------------------
+--  Funções auxiliares
+-- ---------------------------------------------------------------------
+
+-- Papel do usuário logado (null se inativo ou sem papel)
+create or replace function public.meu_papel()
+returns text language sql stable security definer set search_path = public as $$
+  select papel from public.profiles where id = auth.uid() and ativo
+$$;
+
+-- Existe algum administrador? (usado na tela de primeiro acesso)
+create or replace function public.existe_admin()
+returns boolean language sql stable security definer set search_path = public as $$
+  select exists (select 1 from public.profiles where papel = 'admin')
+$$;
+grant execute on function public.existe_admin() to anon, authenticated;
+
+-- Cria o perfil quando um usuário é cadastrado.
+-- O primeiro usuário vira administrador; os demais ficam sem papel até o admin definir.
+create or replace function public.novo_usuario()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  insert into public.profiles (id, username, nome, papel)
+  values (
+    new.id,
+    coalesce(new.raw_user_meta_data->>'username', split_part(new.email, '@', 1)),
+    coalesce(new.raw_user_meta_data->>'nome', ''),
+    case when exists (select 1 from public.profiles where papel = 'admin') then null else 'admin' end
+  );
+  return new;
+end $$;
+
+drop trigger if exists on_auth_user_created on auth.users;
+create trigger on_auth_user_created after insert on auth.users
+  for each row execute function public.novo_usuario();
+
+-- Admin troca a senha de qualquer usuário
+create or replace function public.admin_definir_senha(uid uuid, nova text)
+returns void language plpgsql security definer set search_path = public, extensions, auth as $$
+begin
+  if public.meu_papel() not in ('admin','caixa') or public.meu_papel() is null then
+    raise exception 'Sem permissão';
+  end if;
+  if length(coalesce(nova, '')) < 6 then
+    raise exception 'A senha precisa ter pelo menos 6 caracteres';
+  end if;
+  update auth.users
+     set encrypted_password = extensions.crypt(nova, extensions.gen_salt('bf')),
+         updated_at = now()
+   where id = uid;
+end $$;
+grant execute on function public.admin_definir_senha(uuid, text) to authenticated;
+
+-- Número do pedido: sequencial por dia, sem repetir
+create or replace function public.pedido_numero()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  new.dia := (now() at time zone 'America/Sao_Paulo')::date;
+  perform pg_advisory_xact_lock(hashtext('pedido_' || new.dia::text));
+  select coalesce(max(numero), 0) + 1 into new.numero
+    from public.pedidos where dia = new.dia;
+  return new;
+end $$;
+
+drop trigger if exists pedidos_numero on public.pedidos;
+create trigger pedidos_numero before insert on public.pedidos
+  for each row execute function public.pedido_numero();
+
+-- ---------------------------------------------------------------------
+--  Segurança (RLS): só usuários com papel acessam os dados
+-- ---------------------------------------------------------------------
+alter table public.profiles enable row level security;
+alter table public.produtos enable row level security;
+alter table public.clientes enable row level security;
+alter table public.caixas   enable row level security;
+alter table public.pedidos  enable row level security;
+
+-- profiles
+drop policy if exists profiles_sel on public.profiles;
+create policy profiles_sel on public.profiles for select to authenticated
+  using (id = auth.uid() or public.meu_papel() is not null);
+drop policy if exists profiles_upd on public.profiles;
+create policy profiles_upd on public.profiles for update to authenticated
+  using (public.meu_papel() in ('admin','caixa')) with check (public.meu_papel() in ('admin','caixa'));
+
+-- produtos
+drop policy if exists produtos_sel on public.produtos;
+create policy produtos_sel on public.produtos for select to authenticated
+  using (public.meu_papel() is not null);
+drop policy if exists produtos_all on public.produtos;
+create policy produtos_all on public.produtos for all to authenticated
+  using (public.meu_papel() in ('admin','caixa')) with check (public.meu_papel() in ('admin','caixa'));
+
+-- clientes
+drop policy if exists clientes_sel on public.clientes;
+create policy clientes_sel on public.clientes for select to authenticated
+  using (public.meu_papel() is not null);
+drop policy if exists clientes_ins on public.clientes;
+create policy clientes_ins on public.clientes for insert to authenticated
+  with check (public.meu_papel() is not null);
+drop policy if exists clientes_upd on public.clientes;
+create policy clientes_upd on public.clientes for update to authenticated
+  using (public.meu_papel() is not null) with check (public.meu_papel() is not null);
+drop policy if exists clientes_del on public.clientes;
+create policy clientes_del on public.clientes for delete to authenticated
+  using (public.meu_papel() in ('admin','caixa'));
+
+-- caixas
+drop policy if exists caixas_sel on public.caixas;
+create policy caixas_sel on public.caixas for select to authenticated
+  using (public.meu_papel() is not null);
+drop policy if exists caixas_ins on public.caixas;
+create policy caixas_ins on public.caixas for insert to authenticated
+  with check (public.meu_papel() in ('admin','caixa'));
+drop policy if exists caixas_upd on public.caixas;
+create policy caixas_upd on public.caixas for update to authenticated
+  using (public.meu_papel() in ('admin','caixa')) with check (public.meu_papel() in ('admin','caixa'));
+drop policy if exists caixas_del on public.caixas;
+create policy caixas_del on public.caixas for delete to authenticated
+  using (public.meu_papel() in ('admin','caixa'));
+
+-- pedidos
+drop policy if exists pedidos_sel on public.pedidos;
+create policy pedidos_sel on public.pedidos for select to authenticated
+  using (public.meu_papel() is not null);
+drop policy if exists pedidos_ins on public.pedidos;
+create policy pedidos_ins on public.pedidos for insert to authenticated
+  with check (public.meu_papel() is not null);
+drop policy if exists pedidos_upd on public.pedidos;
+create policy pedidos_upd on public.pedidos for update to authenticated
+  using (public.meu_papel() is not null) with check (public.meu_papel() is not null);
+drop policy if exists pedidos_del on public.pedidos;
+create policy pedidos_del on public.pedidos for delete to authenticated
+  using (public.meu_papel() in ('admin','caixa'));
+
+-- ---------------------------------------------------------------------
+--  Fotos dos produtos (Storage)
+-- ---------------------------------------------------------------------
+insert into storage.buckets (id, name, public)
+values ('produtos', 'produtos', true)
+on conflict (id) do nothing;
+
+drop policy if exists produtos_img_ins on storage.objects;
+create policy produtos_img_ins on storage.objects for insert to authenticated
+  with check (bucket_id = 'produtos' and public.meu_papel() in ('admin','caixa'));
+drop policy if exists produtos_img_upd on storage.objects;
+create policy produtos_img_upd on storage.objects for update to authenticated
+  using (bucket_id = 'produtos' and public.meu_papel() in ('admin','caixa'));
+drop policy if exists produtos_img_del on storage.objects;
+create policy produtos_img_del on storage.objects for delete to authenticated
+  using (bucket_id = 'produtos' and public.meu_papel() in ('admin','caixa'));
+
+-- ---------------------------------------------------------------------
+--  Tempo real (cozinha e caixa atualizam sozinhos)
+-- ---------------------------------------------------------------------
+do $$
+declare t text;
+begin
+  foreach t in array array['pedidos','produtos','clientes','caixas','profiles'] loop
+    if not exists (
+      select 1 from pg_publication_tables
+       where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t
+    ) then
+      execute format('alter publication supabase_realtime add table public.%I', t);
+    end if;
+  end loop;
+end $$;
+
+-- ============================================================
+--  Só o Administrador recebe pagamento (vale mesmo se alguém
+--  tentar mexer direto no banco, por fora do app)
+-- ============================================================
+create or replace function public.proteger_pagamento()
+returns trigger language plpgsql security definer set search_path = public as $$
+begin
+  if coalesce(public.meu_papel(), '') in ('admin', 'caixa') then return new; end if;
+  if tg_op = 'INSERT' then
+    if new.pago or new.caixa_id is not null or coalesce(new.desconto, 0) <> 0 then
+      raise exception 'Só o Administrador recebe pagamentos';
+    end if;
+  elsif old.pago
+     or new.pago is distinct from old.pago
+     or new.pagamentos is distinct from old.pagamentos
+     or new.caixa_id is distinct from old.caixa_id
+     or new.desconto is distinct from old.desconto
+     or new.troco is distinct from old.troco
+     or new.pagamento_grupo is distinct from old.pagamento_grupo then
+    raise exception 'Só o Administrador recebe pagamentos';
+  end if;
+  return new;
+end $$;
+drop trigger if exists pedidos_proteger_pagamento on public.pedidos;
+create trigger pedidos_proteger_pagamento before insert or update on public.pedidos
+  for each row execute function public.proteger_pagamento();
+
+-- funções sensíveis: ninguém de fora do login chama
+revoke execute on function public.admin_definir_senha(uuid, text) from public, anon;
+grant execute on function public.admin_definir_senha(uuid, text) to authenticated;
+revoke execute on function public.meu_papel() from public, anon;
+grant execute on function public.meu_papel() to authenticated;
+-- fotos: só JPEG de até 5 MB
+update storage.buckets set file_size_limit = 5242880, allowed_mime_types = array['image/jpeg'] where id = 'produtos';

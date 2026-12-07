@@ -1,0 +1,8 @@
+{
+  "name": "deus-provera",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "rede": "node servidor.js"
+  }
+}

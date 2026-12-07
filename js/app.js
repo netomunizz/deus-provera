@@ -1,0 +1,1594 @@
+// ============================================================
+//  Deus Proverá — telas
+// ============================================================
+import { db, uid, normUser, hojeStr, cardapioInicial } from './db.js';
+import { CATEGORIAS } from './cardapio.js';
+import { svg, semEmoji } from './icones.js';
+import { CONFIG } from './config.js';
+
+// ---------- utilidades ----------
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const brl = n => (Number(n) || 0).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
+const r2 = n => Math.round((Number(n) || 0) * 100) / 100;
+const num = s => {
+  if (typeof s === 'number') return s;
+  s = String(s || '').replace(/\s|R\$/g, '');
+  if (s.includes(',')) s = s.replace(/\./g, '').replace(',', '.');
+  const v = parseFloat(s); return isNaN(v) ? 0 : v;
+};
+const fmtNum = n => (Number(n) || 0).toFixed(2).replace('.', ',');
+const hora = iso => iso ? new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' }) : '';
+const dataHora = iso => iso ? new Date(iso).toLocaleString('pt-BR', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+const clone = x => JSON.parse(JSON.stringify(x));
+const soma = itens => r2(itens.reduce((s, i) => s + i.preco * i.qtd, 0));
+const agoraISO = () => new Date().toISOString();
+const minutos = iso => Math.max(0, Math.floor((Date.now() - new Date(iso)) / 60000));
+const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+
+let toastTimer;
+function toast(msg, erro = false) {
+  const t = $('#toast'); t.textContent = semEmoji(msg); t.className = 'on' + (erro ? ' erro' : '');
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.className = ''), erro ? 4200 : 2200);
+}
+
+// ---------- tema claro / escuro ----------
+const TEMA_KEY = 'deusprovera_tema';
+const temaAtual = () => document.documentElement.dataset.tema || 'claro';
+function aplicarTema(t) {
+  document.documentElement.dataset.tema = t;
+  const m = $('meta[name=theme-color]'); if (m) m.content = t === 'escuro' ? '#17181b' : '#ffffff';
+}
+const botaoTema = (cls = 'btn-topo so-icone') =>
+  `<button class="${cls}" data-a="tema" aria-label="${temaAtual() === 'escuro' ? 'Usar modo claro' : 'Usar modo escuro'}">${svg(temaAtual() === 'escuro' ? 'sun' : 'moon')}</button>`;
+
+// ---------- estado ----------
+const S = {
+  me: null, view: '', semAdmin: false,
+  produtos: [], clientes: [], caixas: [], pedidos: [], pedidosCaixa: [], usuarios: [],
+  carrinho: novoCarrinho(),
+  filtroPedidos: 'abertas', cadTab: 'produtos', buscaCli: '',
+  rel: { periodo: 'hoje', ini: hojeStr(), fim: hojeStr(), dados: null, carregando: false },
+  sheets: [], pendente: false, conhecidos: null,
+  sel: new Set(), juntar: false, // comandas marcadas no caixa
+};
+function novoCarrinho() { return { cliente_id: null, cliente_nome: '', mesa: '', tipo: 'local', endereco: '', obs: '', itens: [] }; }
+
+const PAPEIS = { admin: 'Administrador', caixa: 'Administrador', garcom: 'Garçom', cozinha: 'Cozinha' };
+const tem = (...p) => S.me && p.includes(S.me.papel);
+
+const ABAS = [
+  { id: 'caixa', nome: 'Caixa', ic: 'wallet', p: ['admin', 'caixa'] },
+  { id: 'novo', nome: 'Pedir', ic: 'plus', p: ['admin', 'caixa', 'garcom', 'cozinha'] },
+  { id: 'pedidos', nome: 'Comandas', ic: 'receipt', p: ['admin', 'caixa', 'garcom', 'cozinha'] },
+  { id: 'cozinha', nome: 'Cozinha', ic: 'chef', p: ['admin', 'caixa', 'garcom', 'cozinha'] },
+  { id: 'relatorios', nome: 'Relatórios', ic: 'chart', p: ['admin', 'caixa'] },
+  { id: 'cadastros', nome: 'Cadastros', ic: 'sliders', p: ['admin', 'caixa'] },
+];
+const INICIAL = { admin: 'caixa', caixa: 'caixa', garcom: 'novo', cozinha: 'cozinha' };
+const minhasAbas = () => ABAS.filter(a => a.p.includes(S.me.papel));
+
+const STATUS = {
+  novo: ['Na fila', 'e-novo'], preparo: ['Preparando', 'e-preparo'], pronto: ['Pronto', 'e-pronto'],
+  entregue: ['Entregue', 'e-entregue'], cancelado: ['Cancelado', 'e-cancelado'],
+};
+const FORMAS = { dinheiro: ['cash', 'Dinheiro'], pix: ['pix', 'Pix'], credito: ['card', 'Crédito'], debito: ['card', 'Débito'] };
+
+const caixaAberto = () => S.caixas.find(c => !c.fechado_em) || null;
+const pedido = id => S.pedidos.find(p => p.id === id) || S.pedidosCaixa.find(p => p.id === id);
+const emAberto = p => p && !p.pago && p.status !== 'cancelado';
+const naCozinha = p => ['novo', 'preparo', 'pronto'].includes(p.status);
+
+// como a comanda aparece: mesa ou nome; o número é o último recurso
+const ehDelivery = p => p.tipo === 'delivery';
+const tituloTxt = p => p.mesa ? `Mesa ${p.mesa}` : p.cliente_nome ? p.cliente_nome : ehDelivery(p) ? 'Delivery' : 'Balcão';
+const titulo = p => esc(tituloTxt(p));
+const subtitulo = p => [p.mesa && p.cliente_nome ? esc(p.cliente_nome) : '', `#${p.numero}`, hora(p.criado_em)].filter(Boolean).join(' · ');
+const ENTREGA = { aguardando: 'Preparando', saiu: 'Saiu para entrega', concluida: 'Entregue' };
+const chipDelivery = p => ehDelivery(p) ? `<span class="estado e-delivery">${p.entrega ? 'Delivery · ' + ENTREGA[p.entrega] : 'Delivery'}</span>` : '';
+
+// ---------- eventos (delegação) ----------
+const A = {}, I = {}, C = {}, F = {};
+const seguro = fn => async (...a) => { try { await fn(...a); } catch (e) { console.error(e); toast(e.message || String(e), true); } };
+document.addEventListener('click', e => {
+  const el = e.target.closest('[data-a]'); if (!el) return;
+  const fn = A[el.dataset.a]; if (!fn) return;
+  e.preventDefault(); e.stopPropagation(); seguro(fn)(el.dataset, el, e);
+});
+document.addEventListener('input', e => { const el = e.target.closest('[data-i]'); if (el && I[el.dataset.i]) seguro(I[el.dataset.i])(el.dataset, el, e); });
+document.addEventListener('change', e => { const el = e.target.closest('[data-c]'); if (el && C[el.dataset.c]) seguro(C[el.dataset.c])(el.dataset, el, e); });
+document.addEventListener('submit', e => {
+  const f = e.target.closest('[data-f]'); if (!f) return;
+  e.preventDefault(); seguro(F[f.dataset.f])(f);
+});
+document.addEventListener('focusout', () => setTimeout(() => { if (S.pendente && !digitandoNoMain()) { S.pendente = false; render(); } }, 50));
+
+A.tema = () => {
+  const t = temaAtual() === 'escuro' ? 'claro' : 'escuro';
+  localStorage.setItem(TEMA_KEY, t); aplicarTema(t); render(); repintarDinamicas();
+};
+
+// ---------- folhas (janelas de baixo) ----------
+let aoFecharTudo = null;
+function abrirSheet(render, { dinamica = false, depois } = {}) {
+  document.activeElement?.blur?.();
+  const el = document.createElement('div');
+  el.className = 'fundo-sheet';
+  el.innerHTML = '<div class="sheet" role="dialog" aria-modal="true"></div>';
+  const s = { render, dinamica, depois, el };
+  el.addEventListener('click', e => { if (e.target === el) fecharSheet(); });
+  S.sheets.push(s);
+  $('#sheets').append(el);
+  pintarSheet(s);
+  requestAnimationFrame(() => el.querySelector('[autofocus]')?.focus());
+  document.body.style.overflow = 'hidden'; document.body.classList.add('com-sheet');
+  history.pushState({ sh: S.sheets.length }, '');
+  return s;
+}
+function pintarSheet(s) {
+  const sh = s.el.firstChild, st = sh.scrollTop;
+  sh.innerHTML = s.render();
+  sh.scrollTop = st;
+  s.depois && s.depois(sh);
+}
+const topoSheet = () => S.sheets[S.sheets.length - 1];
+function repintarTopo() { const s = topoSheet(); s && pintarSheet(s); }
+function repintarDinamicas() { S.sheets.forEach(s => s.dinamica && pintarSheet(s)); }
+function fecharSheet() { if (S.sheets.length) history.back(); }
+function fecharTodas() {
+  return new Promise(res => {
+    if (!S.sheets.length) return res();
+    aoFecharTudo = res; history.go(-S.sheets.length);
+  });
+}
+window.addEventListener('popstate', () => {
+  const alvo = (history.state && history.state.sh) || 0;
+  while (S.sheets.length > alvo) S.sheets.pop().el.remove();
+  if (!S.sheets.length) {
+    document.body.style.overflow = ''; document.body.classList.remove('com-sheet');
+    if (aoFecharTudo) { const f = aoFecharTudo; aoFecharTudo = null; f(); }
+  }
+});
+const cab = (t, sub = '') => `<div class="cab-sheet"><h3>${t}${sub ? `<span class="sub">${sub}</span>` : ''}</h3>
+  <button class="fechar" data-a="fechar" aria-label="Fechar">${svg('x')}</button></div>`;
+A.fechar = () => fecharSheet();
+
+// ---------- carregar dados ----------
+// reajuste agendado: a partir do dia marcado o produto já vende pelo preço novo
+const reajusteVenceu = p => p.reajuste_em && p.reajuste_preco != null && String(p.reajuste_em).slice(0, 10) <= hojeStr();
+const precoVigente = p => reajusteVenceu(p) ? { ...p, preco: +p.reajuste_preco, _reajustado: true } : p;
+const dataBR = s => String(s || '').slice(0, 10).split('-').reverse().join('/');
+async function carregar(t = '*') {
+  const tudo = t === '*';
+  const jobs = [];
+  if (tudo || t === 'produtos') jobs.push(db.list('produtos').then(r => (S.produtos = r.map(precoVigente))));
+  if (tudo || t === 'clientes') jobs.push(db.list('clientes').then(r => (S.clientes = r)));
+  if (tudo || t === 'caixas') jobs.push(db.list('caixas').then(r => (S.caixas = r)));
+  if (tudo || t === 'pedidos') jobs.push(db.pedidosRecentes().then(r => { avisarNovos(r); S.pedidos = r; }));
+  if ((tudo || t === 'profiles') && tem('admin', 'caixa')) jobs.push(db.listUsuarios().then(r => (S.usuarios = r)));
+  await Promise.all(jobs);
+  if ((tudo || t === 'pedidos' || t === 'caixas') && tem('admin', 'caixa')) {
+    const cx = caixaAberto();
+    S.pedidosCaixa = cx ? await db.pedidosDoCaixa(cx.id) : [];
+  }
+}
+const filaRecarga = new Set(); let timerRecarga;
+db.onChange(t => {
+  if (!S.me) return;
+  filaRecarga.add(t);
+  clearTimeout(timerRecarga);
+  timerRecarga = setTimeout(seguro(async () => {
+    const ts = [...filaRecarga]; filaRecarga.clear();
+    if (ts.includes('*')) await carregar('*'); else await Promise.all(ts.map(carregar));
+    atualizarTela();
+  }), 250);
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'visible' && S.me) seguro(async () => { await carregar('*'); atualizarTela(); })();
+});
+function digitandoNoMain() {
+  const a = document.activeElement;
+  return a && a.closest && a.closest('main') && /INPUT|TEXTAREA|SELECT/.test(a.tagName);
+}
+function atualizarTela() {
+  if (digitandoNoMain()) S.pendente = true; else render();
+  repintarDinamicas();
+}
+
+// aviso sonoro de pedido novo (cozinha)
+let audioCtx;
+function bip() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    [0, 0.22].forEach(t => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+      o.frequency.value = 880; o.connect(g); g.connect(audioCtx.destination);
+      g.gain.setValueAtTime(0.25, audioCtx.currentTime + t);
+      g.gain.exponentialRampToValueAtTime(0.001, audioCtx.currentTime + t + 0.18);
+      o.start(audioCtx.currentTime + t); o.stop(audioCtx.currentTime + t + 0.2);
+    });
+    navigator.vibrate && navigator.vibrate([150, 80, 150]);
+  } catch { }
+}
+function avisarNovos(lista) {
+  const ids = new Set(lista.filter(p => p.status === 'novo').map(p => p.id + ':' + (p.itens || []).length));
+  if (S.conhecidos && (S.me.papel === 'cozinha' || S.view === 'cozinha')) {
+    if ([...ids].some(k => !S.conhecidos.has(k))) bip();
+  }
+  S.conhecidos = ids;
+}
+setInterval(() => {
+  if (S.me && ['cozinha', 'pedidos', 'caixa'].includes(S.view) && !digitandoNoMain() && !S.sheets.length) render();
+}, 30000);
+
+// ============================================================
+//  Render principal
+// ============================================================
+const app = $('#app');
+function render() {
+  if (!S.me) { app.innerHTML = S.semAdmin ? telaPrimeiroAdmin() : telaLogin(); return; }
+  const abas = minhasAbas();
+  if (!abas.some(a => a.id === S.view)) S.view = INICIAL[S.me.papel];
+  const contas = {
+    cozinha: S.pedidos.filter(p => ['novo', 'preparo'].includes(p.status)).length,
+    caixa: S.pedidos.filter(emAberto).length,
+    pedidos: S.pedidos.filter(p => p.status === 'pronto').length,
+  };
+  const temAbas = abas.length > 1;
+  app.innerHTML = `
+    <header class="topo">
+      <div class="marca"><img src="img/logo-topo.jpg" alt="">
+        <div><b>${esc(CONFIG.NOME_LANCHONETE)}</b><small>${esc(S.me.nome || S.me.username)} · ${PAPEIS[S.me.papel]}</small></div></div>
+      ${botaoTema()}
+      <button class="btn-topo" data-a="sair">${svg('logout', 'p')}Sair</button>
+    </header>
+    ${db.modo === 'demo' ? '<div class="faixa-modo">Demonstração: os dados ficam só neste aparelho</div>' : ''}
+    ${db.modo === 'rede' ? '<div class="faixa-modo">Teste na rede interna</div>' : ''}
+    <main class="${temAbas ? '' : 'sem-nav'}">${VIEWS[S.view]()}</main>
+    ${temAbas ? `<nav class="nav">${abas.map(a => `
+      <button class="${a.id === S.view ? 'ativa' : ''}" data-a="aba" data-id="${a.id}" ${a.id === S.view ? 'aria-current="page"' : ''}>
+        <span class="pilula">${svg(a.ic)}</span>${a.nome}${contas[a.id] ? `<span class="bolinha">${contas[a.id]}</span>` : ''}
+      </button>`).join('')}</nav>` : ''}
+    ${S.view === 'novo' ? barraCarrinho(temAbas) : ''}
+    ${S.view === 'caixa' ? barraSelecao(temAbas) : ''}`;
+}
+A.aba = d => {
+  S.view = d.id; localStorage.setItem('lanch_aba_' + S.me.id, d.id);
+  render(); window.scrollTo(0, 0);
+  if (d.id === 'relatorios') carregarRelatorio();
+};
+A.sair = async () => {
+  if (!confirm('Sair do sistema?')) return;
+  await db.logout(); S.me = null; S.carrinho = novoCarrinho(); S.conhecidos = null; S.sel.clear(); render();
+};
+
+// ============================================================
+//  Entrada
+// ============================================================
+const topoEntrada = () => `<header class="cab-entrada">
+    <img src="img/logo-topo.jpg" alt=""><div><b>Lanchonete Deus Proverá</b><span>Acarajé &amp; Cia</span></div>
+    ${botaoTema('btn-topo so-icone')}</header>`;
+function telaLogin(erro = '') {
+  const teste = db.modo === 'demo';
+  return `<div class="entrada">${topoEntrada()}
+    <form class="painel-entrada" data-f="login" autocomplete="on">
+      <h1>Entrar</h1>
+      <p class="sub">Use o seu usuário e senha.</p>
+      <label class="campo"><span>Usuário</span>
+        <input class="input" name="u" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
+      <label class="campo"><span>Senha</span>
+        <input class="input" name="s" type="password" autocomplete="current-password" required></label>
+      <div class="erro-msg" id="login-erro">${esc(erro)}</div>
+      <button class="btn escuro gg bloco" type="submit">Entrar</button>
+    </form>
+    ${teste ? `<footer class="rodape-entrada">Demonstração: os dados ficam só neste aparelho. Entrar direto como:
+      <div class="opcoes">${[['admin', 'Administrador'], ['garcom', 'Garçom'], ['cozinha', 'Cozinha']].map(([u, n]) => `<button type="button" class="opcao" data-a="demoLogin" data-u="${u}">${n}</button>`).join('')}</div></footer>` : ''}
+  </div>`;
+}
+F.login = async f => {
+  const btn = f.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Entrando…';
+  try { S.me = await db.login(f.u.value, f.s.value); await entrar(); }
+  catch (e) { $('#login-erro').textContent = e.message; btn.disabled = false; btn.textContent = 'Entrar'; }
+};
+A.demoLogin = async d => { const f = $('form[data-f=login]'); f.u.value = d.u; f.s.value = '123456'; await F.login(f); };
+
+function telaPrimeiroAdmin() {
+  return `<div class="entrada">${topoEntrada()}<form class="painel-entrada" data-f="primeiroAdmin">
+    <h1>Primeiro acesso</h1>
+    <p class="muted" style="margin:-10px 0 18px">Crie o usuário do dono, que também é o caixa.</p>
+    <label class="campo"><span>Seu nome</span><input class="input" name="nome" required></label>
+    <label class="campo"><span>Usuário (para entrar)</span><input class="input" name="u" autocapitalize="none" autocorrect="off" required placeholder="ex.: joao"></label>
+    <label class="campo"><span>Senha (mínimo 6)</span><input class="input" name="s" type="password" minlength="6" autocomplete="new-password" required></label>
+    <label class="campo"><span>Repita a senha</span><input class="input" name="s2" type="password" minlength="6" autocomplete="new-password" required></label>
+    <div class="erro-msg" id="login-erro"></div>
+    <button class="btn escuro gg bloco" type="submit">Criar e entrar</button>
+    <button class="btn fantasma bloco" type="button" data-a="jaTenhoConta" style="margin-top:8px">Já tenho conta</button>
+  </form></div>`;
+}
+F.primeiroAdmin = async f => {
+  if (f.s.value !== f.s2.value) { $('#login-erro').textContent = 'As senhas não são iguais'; return; }
+  if (!normUser(f.u.value)) { $('#login-erro').textContent = 'Usuário inválido. Use letras e números.'; return; }
+  const btn = f.querySelector('button[type=submit]'); btn.disabled = true;
+  try {
+    S.me = await db.criarPrimeiroAdmin({ nome: f.nome.value.trim(), username: f.u.value, senha: f.s.value });
+    S.semAdmin = false; await entrar(); toast('Administrador criado');
+  } catch (e) { $('#login-erro').textContent = e.message; btn.disabled = false; }
+};
+A.jaTenhoConta = () => { S.semAdmin = false; render(); };
+
+async function entrar() {
+  S.view = localStorage.getItem('lanch_aba_' + S.me.id) || INICIAL[S.me.papel];
+  await carregar('*');
+  render();
+  if (S.view === 'relatorios') carregarRelatorio();
+  if (tem('admin', 'caixa')) atualizarFotosCardapio().then(atualizarCardapio2027).then(gravarReajustesVencidos).catch(console.error);
+}
+// produtos do cardápio que ainda apontam para fotos antigas passam a usar as novas
+// grava de vez os reajustes cuja data já chegou
+async function gravarReajustesVencidos() {
+  const vencidos = S.produtos.filter(p => p._reajustado);
+  if (!vencidos.length) return;
+  for (const p of vencidos) await db.update('produtos', p.id, { preco: p.preco, reajuste_preco: null, reajuste_em: null });
+  await carregar('produtos'); atualizarTela();
+  toast(`Preços novos valendo: ${plural(vencidos.length, 'produto', 'produtos')}`);
+}
+// uma vez só: agenda o reajuste de 01/01/2027 e cadastra as sobremesas novas
+async function atualizarCardapio2027() {
+  const CHAVE = 'deusprovera_cardapio_2027';
+  if (localStorage.getItem(CHAVE)) return;
+  const base = cardapioInicial(), porNome = n => S.produtos.find(p => p.nome.toLowerCase() === n.toLowerCase());
+  let mudou = false;
+  for (const b of base.filter(x => x.reajuste_em)) {
+    const p = porNome(b.nome);
+    if (p && !p.reajuste_em && +p.preco === +b.preco) {
+      await db.update('produtos', p.id, { reajuste_preco: b.reajuste_preco, reajuste_em: b.reajuste_em }); mudou = true;
+    }
+  }
+  for (const n of ['Doce de Mamão', 'Fatia de Bolo']) {
+    if (porNome(n)) continue;
+    const b = base.find(x => x.nome === n); if (!b) continue;
+    const { id, ...row } = b;
+    row.ordem = S.produtos.reduce((m, x) => Math.max(m, x.ordem || 0), 0) + 1;
+    await db.insert('produtos', row); mudou = true;
+  }
+  localStorage.setItem(CHAVE, '1');
+  if (mudou) { await carregar('produtos'); atualizarTela(); }
+}
+async function atualizarFotosCardapio() {
+  const novas = Object.fromEntries(cardapioInicial().map(p => [p.nome.toLowerCase(), p.imagem_url]));
+  const trocar = S.produtos.filter(p => {
+    const n = novas[p.nome.toLowerCase()];
+    return n && (!p.imagem_url || p.imagem_url.startsWith('img/produtos/')) && p.imagem_url !== n;
+  });
+  if (!trocar.length) return;
+  for (const p of trocar) await db.update('produtos', p.id, { imagem_url: novas[p.nome.toLowerCase()] });
+  await carregar('produtos'); atualizarTela();
+}
+
+// ============================================================
+//  Peças comuns
+// ============================================================
+const iconeCat = c => /refrig|suco|caldo|bebida|cerveja/i.test(c || '') ? 'cup' : /água|agua/i.test(c || '') ? 'droplet' : 'utensils';
+const fotoProd = p => p.imagem_url
+  ? `<img src="${esc(p.imagem_url)}" alt="" loading="lazy">`
+  : `<span class="ph">${svg(iconeCat(p.categoria))}</span>`;
+const estado = p => `<span class="estado ${STATUS[p.status][1]}">${STATUS[p.status][0]}</span>`;
+const opsTxt = it => (it.opcoes || []).map(o => esc(o.nome)).join(' · ');
+const qtdItens = p => { const n = p.itens.reduce((s, i) => s + i.qtd, 0); return plural(n, 'item', 'itens'); };
+const vazio = (ic, t, sub = '') => `<div class="vazio">${svg(ic)}<b>${t}</b>${sub}</div>`;
+
+function listaItens(p) {
+  return `<ul class="itens">${p.itens.map(it => `<li>
+    <span class="q">${it.qtd}×</span>
+    <span class="n">${esc(it.nome)}${it.novo ? '<span class="novo-tag">novo</span>' : ''}
+      ${it.opcoes?.length ? `<span class="op">${opsTxt(it)}</span>` : ''}
+      ${it.obs ? `<span class="op">Obs.: ${esc(it.obs)}</span>` : ''}</span>
+    <span class="v">${brl(it.preco * it.qtd)}</span></li>`).join('')}</ul>`;
+}
+
+// linha de comanda: mesa ou nome + valor; um toque abre os itens
+function linhaComanda(p, { juntar = false } = {}) {
+  const sel = S.sel.has(p.id);
+  const selo = p.mesa ? `<small>Mesa</small><b>${esc(p.mesa)}</b>`
+    : ehDelivery(p) ? svg('bike') : p.cliente_nome ? `<b>${esc(p.cliente_nome.trim()[0].toUpperCase())}</b>` : svg('store');
+  const entregues = p.itens.filter(i => i.entregue).reduce((s, i) => s + i.qtd, 0);
+  const total = p.itens.reduce((s, i) => s + i.qtd, 0);
+  return `<button class="cmd ${sel ? 'sel' : ''} ${p.status === 'cancelado' ? 'cancelado' : ''}" data-a="${juntar ? 'marcar' : 'abrirComanda'}" data-id="${p.id}" ${juntar ? `aria-pressed="${sel}"` : ''}>
+    ${juntar ? `<span class="marcar">${svg('check', 'p')}</span>` : ''}
+    <span class="selo ${ehDelivery(p) ? 'delivery' : ''}">${selo}</span>
+    <span class="meio"><b>${titulo(p)}</b>
+      <span class="l">${subtitulo(p)}</span>
+      <span class="l">${estado(p)}${chipDelivery(p)}${p.pago ? '<span class="estado e-pago">Pago</span>' : ''}${entregues && entregues < total ? `<span class="muted">${entregues} de ${total} entregues</span>` : ''}</span></span>
+    <span class="fim"><b>${brl(p.pago ? p.total : p.subtotal)}</b><small>${qtdItens(p)}</small></span>
+  </button>`;
+}
+
+// ---------- grupos de produtos ----------
+const ORDEM_CAT = CATEGORIAS.map(c => c[0]);
+const ordemCat = (a, b) => {
+  const ia = ORDEM_CAT.indexOf(a), ib = ORDEM_CAT.indexOf(b);
+  return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib) || a.localeCompare(b);
+};
+const categorias = () => [...new Set(S.produtos.filter(p => p.ativo).map(p => p.categoria || 'Outros'))].sort(ordemCat);
+
+const semAcento = t => String(t || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+function qtdDe(alvo) {
+  const itens = alvo === 'carrinho' ? S.carrinho.itens : (pedido(alvo)?.itens || []);
+  const q = {}; itens.forEach(i => (q[i.produto_id] = (q[i.produto_id] || 0) + i.qtd)); return q;
+}
+function seletorProdutos(alvo) {
+  const cats = ['Todos', ...categorias()];
+  if (!cats.includes(S.cat)) S.cat = 'Todos';
+  const buscando = !!semAcento(S.buscaProd);
+  return `<div class="fixa-prod">
+      <label class="busca">${svg('search')}<input class="input" type="search" data-i="buscaProd" data-alvo="${esc(alvo)}" value="${esc(S.buscaProd || '')}" placeholder="Buscar produto" autocomplete="off" aria-label="Buscar produto"></label>
+      <div class="pilulas" role="tablist">${cats.map(c => { const on = !buscando && c === S.cat; return `<button class="pilula-btn ${on ? 'sel' : ''}" role="tab" aria-selected="${on}" data-a="cat" data-c="${esc(c)}">${esc(c)}</button>`; }).join('')}</div></div>
+    <div class="cardapio lista-prod">${listaProdutos(alvo)}</div>`;
+}
+function listaProdutos(alvo) {
+  const q = qtdDe(alvo), t = semAcento(S.buscaProd);
+  let lista = S.produtos.filter(p => p.ativo);
+  if (t) lista = lista.filter(p => semAcento(p.nome + ' ' + (p.categoria || '')).includes(t));
+  else if (S.cat !== 'Todos') lista = lista.filter(p => (p.categoria || 'Outros') === S.cat);
+  if (!lista.length) return `<div style="grid-column:1/-1">${vazio('search', 'Nenhum produto encontrado', 'Confira o nome ou toque em Todos.')}</div>`;
+  if (t || S.cat !== 'Todos') return lista.map(p => cardProduto(p, alvo, q[p.id])).join('');
+  return categorias().map(c => `<h3 class="grupo-titulo">${esc(c)}</h3>` +
+    lista.filter(p => (p.categoria || 'Outros') === c).map(p => cardProduto(p, alvo, q[p.id])).join('')).join('');
+}
+I.buscaProd = (d, el) => {
+  S.buscaProd = el.value;
+  const box = el.closest('.sheet') || document;
+  box.querySelector('.lista-prod').innerHTML = listaProdutos(d.alvo);
+  box.querySelectorAll('.pilula-btn').forEach(b => b.classList.toggle('sel', !semAcento(S.buscaProd) && b.dataset.c === S.cat));
+};
+function cardProduto(p, alvo, qtd) {
+  const det = p.grupos?.length ? p.grupos.map(g => g.tipo === 'retirar' ? g.opcoes.map(o => o.nome).join(', ') : g.nome).join(' · ') : '';
+  return `<button class="prato ${qtd ? 'tem' : ''}" data-a="addProd" data-id="${p.id}" data-alvo="${alvo}" aria-label="Adicionar ${esc(p.nome)}">
+    <span class="foto">${fotoProd(p)}${qtd ? `<span class="qtd">${qtd}</span>` : ''}</span>
+    <span class="info"><span class="nome">${esc(p.nome)}</span>${det ? `<span class="det">${esc(det)}</span>` : ''}<span class="valor">${brl(p.preco)}</span></span>
+    <span class="mais">${svg('plus')}</span></button>`;
+}
+A.cat = (d, el) => {
+  S.cat = d.c; S.buscaProd = '';
+  if (el.closest('.sheet')) repintarTopo(); else render();
+  const box = el.closest('.sheet') || document;
+  box.querySelector('.pilula-btn.sel')?.scrollIntoView({ inline: 'center', block: 'nearest' });
+};
+
+// ============================================================
+//  Tela: Pedir
+// ============================================================
+const VIEWS = {};
+VIEWS.novo = () => {
+  const c = S.carrinho;
+  const ativos = S.produtos.filter(p => p.ativo);
+  const q = {}; c.itens.forEach(i => (q[i.produto_id] = (q[i.produto_id] || 0) + i.qtd));
+  return `<div class="cabeca"><h2>Novo pedido</h2>
+      ${c.itens.length ? '<button class="btn peq fantasma" data-a="limparCarrinho">Limpar</button>' : ''}</div>
+    ${ativos.length ? seletorProdutos('carrinho')
+      : vazio('utensils', 'Nenhum produto ainda', tem('admin', 'caixa') ? 'Cadastre em Cadastros.' : '')}`;
+};
+A.limparCarrinho = () => { if (confirm('Apagar o pedido que está montando?')) { S.carrinho = novoCarrinho(); render(); } };
+
+function barraCarrinho(temNav) {
+  const c = S.carrinho; if (!c.itens.length) return '';
+  const n = c.itens.reduce((s, i) => s + i.qtd, 0);
+  return `<div class="barra-acao ${temNav ? '' : 'sem-nav'}">
+    <div class="resumo"><small>${plural(n, 'item', 'itens')}</small><b>${brl(soma(c.itens))}</b></div>
+    <button class="btn sol" data-a="revisar">Continuar${svg('chevron', 'p')}</button></div>`;
+}
+
+// adicionar produto (carrinho ou comanda existente)
+A.addProd = d => {
+  const p = S.produtos.find(x => x.id === d.id); if (!p) return;
+  if (p.grupos?.length) {
+    const padrao = g => {
+      if (g.tipo === 'retirar') return [];
+      const i = /pimenta/i.test(g.nome) ? g.opcoes.findIndex(o => /^sem\b/i.test(o.nome)) : -1;
+      return i >= 0 ? i : 0;
+    };
+    S.op = { p, alvo: d.alvo, esc: p.grupos.map(padrao), qtd: 1, obs: '' };
+    abrirSheet(sheetOpcoes);
+  } else addItem(d.alvo, novoItem(p, [], 1, ''));
+};
+function novoItem(p, opcoes, qtd, obs) {
+  return { id: uid(), produto_id: p.id, nome: p.nome, emoji: p.emoji, opcoes, qtd, obs,
+    preco: r2(p.preco + opcoes.reduce((s, o) => s + (o.extra || 0), 0)), novo: false };
+}
+const mesmoItem = (a, b) => a.produto_id === b.produto_id && !a.obs && !b.obs && !a.novo && !a.entregue && !b.entregue &&
+  JSON.stringify(a.opcoes) === JSON.stringify(b.opcoes);
+async function addItem(alvo, item) {
+  if (alvo === 'carrinho') {
+    const ex = S.carrinho.itens.find(i => mesmoItem(i, item));
+    if (ex) ex.qtd += item.qtd; else S.carrinho.itens.push(item);
+    toast(`${item.nome} adicionado`);
+    render(); repintarDinamicas();
+  } else {
+    await alterarItens(alvo, itens => {
+      const p = pedido(alvo), iniciou = p.status !== 'novo';
+      item.novo = iniciou;
+      const ex = !iniciou && itens.find(i => mesmoItem(i, item));
+      if (ex) ex.qtd += item.qtd; else itens.push(item);
+    }, true);
+    toast(`${item.nome} adicionado · total ${brl(pedido(alvo).subtotal)}`);
+  }
+}
+const opcoesEscolhidas = o => o.p.grupos.flatMap((g, gi) => g.tipo === 'retirar'
+  ? o.esc[gi].map(oi => ({ grupo: g.nome, nome: 'Sem ' + g.opcoes[oi].nome.toLowerCase(), extra: 0 }))
+  : [{ grupo: g.nome, nome: g.opcoes[o.esc[gi]].nome, extra: g.opcoes[o.esc[gi]].extra || 0 }]);
+function sheetOpcoes() {
+  const o = S.op, p = o.p;
+  const preco = r2(p.preco + opcoesEscolhidas(o).reduce((s, x) => s + x.extra, 0));
+  return `${cab('Montar item')}
+    <div class="foto-op">${p.imagem_url ? `<img src="${esc(p.imagem_url)}" alt="">` : `<span class="ph">${svg(iconeCat(p.categoria))}</span>`}
+      <div><b>${esc(p.nome)}</b><span class="muted">${brl(p.preco)}</span></div></div>
+    ${p.grupos.map((g, gi) => g.tipo === 'retirar'
+      ? `<div class="bloco-sheet"><h4>${esc(g.nome)} <small>toque para tirar</small></h4><div class="opcoes">
+        ${g.opcoes.map((op, oi) => {
+          const tirou = o.esc[gi].includes(oi);
+          return `<button class="opcao ing ${tirou ? 'tirou' : 'tem'}" data-a="opTirar" data-g="${gi}" data-o="${oi}" aria-pressed="${tirou}">
+            ${svg(tirou ? 'x' : 'check', 'p')}${tirou ? 'Sem ' + esc(op.nome.toLowerCase()) : esc(op.nome)}</button>`;
+        }).join('')}</div></div>`
+      : `<div class="bloco-sheet"><h4>${esc(g.nome)}</h4><div class="opcoes">
+        ${g.opcoes.map((op, oi) => `<button class="opcao ${o.esc[gi] === oi ? 'sel' : ''}" data-a="opEsc" data-g="${gi}" data-o="${oi}" aria-pressed="${o.esc[gi] === oi}">
+          ${esc(op.nome)}${op.extra ? ` <small>+${brl(op.extra)}</small>` : ''}</button>`).join('')}
+      </div></div>`).join('')}
+    <div class="bloco-sheet"><h4>Quantidade</h4>${passo('opQtd', o.qtd)}</div>
+    <label class="campo"><span>Observação (opcional)</span>
+      <input class="input" data-i="opObs" value="${esc(o.obs)}" placeholder="ex.: bem quente"></label>
+    <div class="rodape-sheet"><button class="btn marca gg bloco" data-a="opAdd">Adicionar · ${brl(preco * o.qtd)}</button></div>`;
+}
+const passo = (acao, v, attrs = '') => `<div class="passo">
+  <button data-a="${acao}" data-d="-1" ${attrs} aria-label="Menos">${svg('minus')}</button><span class="v">${v}</span>
+  <button data-a="${acao}" data-d="1" ${attrs} aria-label="Mais">${svg('plus')}</button></div>`;
+A.opEsc = d => { S.op.esc[+d.g] = +d.o; repintarTopo(); };
+A.opTirar = d => {
+  const l = S.op.esc[+d.g], oi = +d.o, i = l.indexOf(oi);
+  if (i >= 0) l.splice(i, 1); else l.push(oi);
+  l.sort((a, b) => a - b); repintarTopo();
+};
+A.opQtd = d => { S.op.qtd = Math.max(1, S.op.qtd + +d.d); repintarTopo(); };
+I.opObs = (d, el) => { S.op.obs = el.value; };
+A.opAdd = async () => {
+  const o = S.op;
+  const item = novoItem(o.p, opcoesEscolhidas(o), o.qtd, o.obs.trim());
+  fecharSheet();
+  await addItem(o.alvo, item);
+};
+
+// ---------- para quem é (mesa e/ou nome) ----------
+// alvo: 'carrinho' (pedido novo) ou 'dest' (mudar uma comanda já aberta)
+const destino = alvo => alvo === 'carrinho' ? S.carrinho : S.dest;
+function blocoDestino(alvo) {
+  const d = destino(alvo);
+  const deliv = d.tipo === 'delivery';
+  return `<div class="bloco-sheet"><h4>Tipo da comanda</h4>
+      <div class="mesas">
+        <button class="mesa larga ${!deliv ? 'sel' : ''}" data-a="mesa" data-m="" data-alvo="${alvo}" aria-pressed="${!deliv}">${svg('store', 'p')}Comanda avulsa</button>
+        <button class="mesa larga ${deliv ? 'sel' : ''}" data-a="delivery" data-alvo="${alvo}" aria-pressed="${deliv}">${svg('bike', 'p')}Delivery</button></div></div>
+    <div class="bloco-sheet"><h4>Nome do cliente</h4>
+      <input class="input" id="nome-${alvo}" data-i="cliNome" data-alvo="${alvo}" value="${esc(d.cliente_nome)}" placeholder="ex.: Dona Maria" autocomplete="off" autocapitalize="words" required>
+      <div class="sugestoes" id="sug-${alvo}">${sugestoes(alvo)}</div></div>`;
+}
+// o nome do cliente é obrigatório: avisa e leva o dedo até o campo
+function faltaNome(alvo) {
+  if ((destino(alvo).cliente_nome || '').trim()) return false;
+  toast('Escreva o nome do cliente');
+  const el = document.getElementById('nome-' + alvo);
+  if (el) { el.classList.add('erro'); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.focus(); }
+  return true;
+}
+function sugestoes(alvo) {
+  const c = destino(alvo), t = (c.cliente_nome || '').trim().toLowerCase();
+  if (c.cliente_id) return `<span class="opcao sel">${svg('user', 'p')}${esc(c.cliente_nome)}</span>`;
+  if (t.length < 2) return '';
+  const achados = S.clientes.filter(x => x.nome.toLowerCase().includes(t)).slice(0, 5);
+  return achados.map(x => `<button class="opcao" data-a="cliEscolher" data-id="${x.id}" data-alvo="${alvo}">${svg('user', 'p')}${esc(x.nome)}</button>`).join('');
+}
+A.mesa = d => { Object.assign(destino(d.alvo), { mesa: d.m, tipo: 'local' }); repintarTopo(); };
+A.delivery = d => { Object.assign(destino(d.alvo), { mesa: '', tipo: 'delivery' }); repintarTopo(); };
+I.cliNome = (d, el) => {
+  Object.assign(destino(d.alvo), { cliente_nome: el.value, cliente_id: null });
+  if (el.value.trim()) el.classList.remove('erro');
+  const s = $('#sug-' + d.alvo); if (s) s.innerHTML = sugestoes(d.alvo);
+};
+A.cliEscolher = d => {
+  const x = S.clientes.find(c => c.id === d.id);
+  Object.assign(destino(d.alvo), { cliente_id: x.id, cliente_nome: x.nome }); repintarTopo();
+};
+
+// ---------- conferir e enviar ----------
+A.revisar = () => abrirSheet(sheetCarrinho, { dinamica: true });
+function sheetCarrinho() {
+  const c = S.carrinho, total = soma(c.itens);
+  const ok = c.itens.length > 0;
+  return `${cab('Conferir pedido')}
+    ${blocoDestino('carrinho')}
+    <div class="bloco-sheet"><h4>Itens <small>${plural(c.itens.reduce((s, i) => s + i.qtd, 0), 'item', 'itens')}</small></h4>
+      ${ok ? c.itens.map((it, ix) => itemEditavel(it, `data-alvo="carrinho" data-ix="${ix}"`)).join('') : vazio('cart', 'Nenhum item')}
+      <button class="btn suave bloco" style="margin-top:8px" data-a="fechar">${svg('plus', 'p')}Pôr mais itens</button></div>
+    <label class="campo"><span>Observação do pedido (opcional)</span>
+      <input class="input" data-i="carObs" value="${esc(c.obs)}" placeholder="ex.: para viagem"></label>
+    <div class="total-linha grande"><span>Total</span><span>${brl(total)}</span></div>
+    <div class="rodape-sheet">
+      <button class="btn marca gg bloco" data-a="enviarPedido" ${ok ? '' : 'disabled'}>${svg('chef')}Enviar para a cozinha</button>
+      ${tem('admin', 'caixa') ? `<button class="btn suave bloco" data-a="enviarPedido" data-receber="1" ${ok ? '' : 'disabled'}>Enviar e receber agora</button>` : ''}
+    </div>`;
+}
+function itemEditavel(it, attrs, editavel = true, entrega = false) {
+  return `<div class="item-ed ${it.entregue ? 'feito' : ''}">
+    <div class="desc"><b>${esc(it.nome)}${it.novo ? '<span class="novo-tag">novo</span>' : ''}</b>
+      ${it.opcoes?.length ? `<small>${opsTxt(it)}</small>` : ''}${it.obs ? `<small>Obs.: ${esc(it.obs)}</small>` : ''}
+      <small>${it.qtd > 1 ? `${brl(it.preco)} cada · ` : ''}<b>${brl(it.preco * it.qtd)}</b></small>
+      ${entrega ? `<button class="pill-ent ${it.entregue ? 'on' : ''}" data-a="itemEntregue" ${attrs} aria-pressed="${!!it.entregue}">${svg('check', 'p')}${it.entregue ? 'Entregue' : 'Marcar entregue'}</button>` : ''}</div>
+    ${editavel ? passo('itemQtd', it.qtd, attrs) : `<span class="forte">${it.qtd}×</span>`}
+  </div>`;
+}
+I.carObs = (d, el) => { S.carrinho.obs = el.value; };
+A.itemQtd = async d => {
+  const ix = +d.ix, delta = +d.d;
+  if (d.alvo === 'carrinho') {
+    const it = S.carrinho.itens[ix]; if (!it) return;
+    if (it.qtd + delta < 1) { S.carrinho.itens.splice(ix, 1); render(); repintarDinamicas(); return; }
+    it.qtd += delta; render(); repintarDinamicas();
+  } else {
+    const p = pedido(d.alvo); const it = p.itens[ix];
+    if (it.qtd + delta < 1) return removerItem(p, ix);
+    await alterarItens(d.alvo, itens => {
+      itens[ix].qtd += delta;
+      if (delta > 0 && p.status !== 'novo') itens[ix].novo = true;
+    }, delta > 0);
+  }
+};
+async function removerItem(p, ix) {
+  if (!confirm(`Tirar "${p.itens[ix].nome}" da comanda?`)) return;
+  if (p.itens.length === 1) {
+    if (confirm('Era o último item. Cancelar a comanda inteira?')) await cancelarPedido(p, false);
+    return;
+  }
+  await alterarItens(p.id, itens => itens.splice(ix, 1));
+}
+A.enviarPedido = async (d, el) => {
+  const c = S.carrinho;
+  if (!c.itens.length || faltaNome('carrinho')) return;
+  el.disabled = true;
+  const p = await db.insert('pedidos', {
+    cliente_id: c.cliente_id, cliente_nome: (c.cliente_nome || '').trim(), mesa: (c.mesa || '').trim(), obs: (c.obs || '').trim(),
+    tipo: c.tipo || 'local', endereco: '', entrega: c.tipo === 'delivery' ? 'aguardando' : null,
+    itens: c.itens, status: 'novo', criado_por: S.me.nome || S.me.username, subtotal: soma(c.itens), total: soma(c.itens),
+  });
+  S.pedidos.push(p);
+  S.carrinho = novoCarrinho();
+  await fecharTodas(); render();
+  toast(`${tituloTxt(p)} enviado para a cozinha`);
+  if (d.receber) A.cobrar({ id: p.id });
+};
+
+// ---------- alterações em pedidos ----------
+async function salvarPedido(id, patch) {
+  const novo = await db.update('pedidos', id, patch);
+  [S.pedidos, S.pedidosCaixa].forEach(l => { const i = l.findIndex(p => p.id === id); if (i >= 0) l[i] = novo; });
+  if (!S.pedidos.some(p => p.id === id)) S.pedidos.push(novo);
+  atualizarTela();
+  return novo;
+}
+async function alterarItens(id, fn, adicionou = false) {
+  const p = pedido(id);
+  if (!emAberto(p)) throw new Error(p.pago ? 'Comanda já paga. Cancele o recebimento antes de mexer.' : 'Comanda cancelada');
+  const itens = clone(p.itens); fn(itens);
+  const patch = { itens, subtotal: soma(itens), total: soma(itens) };
+  if (adicionou && ['pronto', 'entregue'].includes(p.status)) Object.assign(patch, { status: 'novo', entregue_em: null, entregue_por: null, pronto_em: null });
+  await salvarPedido(id, patch);
+}
+async function cancelarPedido(p, perguntar = true) {
+  if (p.pago) { toast('Comanda paga. Cancele o recebimento primeiro.', true); return; }
+  if (perguntar && !confirm(`Cancelar a comanda ${tituloTxt(p)} (#${p.numero})?`)) return;
+  await salvarPedido(p.id, { status: 'cancelado', cancelado_em: agoraISO(), cancelado_por: S.me.nome });
+  S.sel.delete(p.id);
+  await fecharTodas(); render();
+  toast(`Comanda #${p.numero} cancelada`);
+}
+A.cancelarPedido = d => cancelarPedido(pedido(d.id));
+// status geral acompanha os itens: todos entregues = comanda entregue
+function statusPelosItens(p, itens) {
+  if (p.status === 'cancelado') return {};
+  const todos = itens.length && itens.every(i => i.entregue);
+  if (todos && p.status !== 'entregue') return { status: 'entregue', entregue_em: agoraISO(), entregue_por: S.me.nome };
+  if (!todos && p.status === 'entregue') return { status: 'pronto', entregue_em: null, entregue_por: null };
+  return {};
+}
+A.entregar = async d => {
+  const p = pedido(d.id);
+  const itens = p.itens.map(i => ({ ...i, entregue: true, novo: false }));
+  await salvarPedido(p.id, { itens, status: 'entregue', entregue_em: agoraISO(), entregue_por: S.me.nome });
+  toast(`${tituloTxt(p)}: tudo entregue`);
+};
+A.itemEntregue = async d => {
+  const p = pedido(d.alvo); if (!p || p.status === 'cancelado') return;
+  const itens = clone(p.itens); const it = itens[+d.ix];
+  it.entregue = !it.entregue; if (it.entregue) it.novo = false;
+  await salvarPedido(p.id, { itens, ...statusPelosItens(p, itens) });
+};
+A.etapa = async d => {
+  const p = pedido(d.id), patch = { entrega: d.e };
+  if (d.e === 'saiu') patch.saiu_em = agoraISO();
+  if (d.e === 'concluida') Object.assign(patch, { concluido_em: agoraISO(), itens: p.itens.map(i => ({ ...i, entregue: true, novo: false })), status: 'entregue', entregue_em: agoraISO(), entregue_por: S.me.nome });
+  if (d.e !== 'concluida' && p.entrega === 'concluida') Object.assign(patch, { concluido_em: null, ...statusPelosItens(p, p.itens.map(i => ({ ...i, entregue: false }))), itens: p.itens.map(i => ({ ...i, entregue: false })) });
+  await salvarPedido(p.id, patch);
+  toast(`${tituloTxt(p)}: ${ENTREGA[d.e]}`);
+};
+A.restaurar = async d => {
+  const p = pedido(d.id);
+  const status = p.itens.length && p.itens.every(i => i.entregue) ? 'entregue' : 'novo';
+  await salvarPedido(p.id, { status, cancelado_em: null, cancelado_por: null });
+  toast(`${tituloTxt(p)} voltou para as comandas abertas`);
+};
+A.excluirComanda = async d => {
+  const p = pedido(d.id);
+  if (p.pago) { toast('Essa comanda já foi paga. O caixa precisa desfazer o recebimento antes.', true); return; }
+  if (!confirm(`Excluir a comanda ${tituloTxt(p)} (#${p.numero})? Ela sai da lista e da cozinha.`)) return;
+  await cancelarPedido(p, false);
+};
+
+// ---------- comanda (abrir / editar) ----------
+A.abrirComanda = d => { S.comandaId = d.id; abrirSheet(sheetComanda, { dinamica: true }); };
+function sheetComanda() {
+  const p = pedido(S.comandaId);
+  if (!p) return cab('Comanda') + vazio('info', 'Comanda não encontrada');
+  const ed = emAberto(p);
+  const vivo = p.status !== 'cancelado';
+  const caixa = tem('admin', 'caixa');
+  const n = p.itens.length;
+  return `${cab(titulo(p), subtitulo(p))}
+    <div class="linha-btns" style="margin-bottom:14px;align-items:center">${estado(p)}${p.pago ? '<span class="estado e-pago">Pago</span>' : ''}${chipDelivery(p)}
+      ${vivo ? `<button class="btn peq suave" style="flex:none;margin-left:auto" data-a="mudarDestino" data-id="${p.id}">${svg('pencil', 'p')}Mudar</button>` : ''}</div>
+    ${ehDelivery(p) && vivo ? `<div class="bloco-sheet"><h4>Entrega ${p.endereco ? `<small>${esc(p.endereco)}</small>` : ''}</h4>
+      <div class="etapas">${Object.entries(ENTREGA).map(([k, nome]) => `<button class="etapa ${(p.entrega || 'aguardando') === k ? 'sel' : ''}" data-a="etapa" data-id="${p.id}" data-e="${k}" aria-pressed="${(p.entrega || 'aguardando') === k}">${nome}${k === 'saiu' && p.saiu_em ? `<small>${hora(p.saiu_em)}</small>` : k === 'concluida' && p.concluido_em ? `<small>${hora(p.concluido_em)}</small>` : ''}</button>`).join('')}</div></div>` : ''}
+    <div class="bloco-sheet"><h4>Itens ${vivo && n > 1 ? '<small>marque o que já foi entregue</small>' : ''}</h4>
+      ${p.itens.map((it, ix) => itemEditavel(it, `data-alvo="${p.id}" data-ix="${ix}"`, ed, vivo)).join('')}
+      ${ed ? `<button class="btn suave bloco" style="margin-top:8px" data-a="addNaComanda" data-id="${p.id}">${svg('plus', 'p')}Pôr item</button>` : ''}</div>
+    ${p.obs ? `<div class="obs" style="margin-bottom:14px">${svg('note', 'p')}${esc(p.obs)}</div>` : ''}
+    ${p.pago && p.desconto ? `<div class="total-linha"><span>Subtotal</span><span>${brl(p.subtotal)}</span></div>
+      <div class="total-linha"><span>Desconto</span><span>− ${brl(p.desconto)}</span></div>` : ''}
+    <div class="total-linha grande"><span>Total</span><span>${brl(p.pago ? p.total : p.subtotal)}</span></div>
+    ${p.pago ? `<p class="muted pequeno">Recebido às ${hora(p.pago_em)} · ${(p.pagamentos || []).map(x => FORMAS[x.forma][1] + ' ' + brl(x.valor)).join(' + ')}${p.troco ? ' · troco ' + brl(p.troco) : ''}${p.pagamento_grupo ? ' · recebida junto com outras' : ''}</p>` : ''}
+    <div class="rodape-sheet">
+      ${emAberto(p) && caixa ? `<button class="btn verde gg bloco" data-a="cobrar" data-id="${p.id}">Receber ${brl(p.subtotal)}</button>` : ''}
+      <div class="linha-btns">
+        ${vivo && p.status !== 'entregue' && n ? `<button class="btn suave" data-a="entregar" data-id="${p.id}">${svg('check', 'p')}Tudo entregue</button>` : ''}
+        <button class="btn suave" data-a="comanda" data-id="${p.id}">${svg('printer', 'p')}Imprimir</button>
+        ${p.pago && caixa ? `<button class="btn perigo" data-a="cancelarBaixa" data-id="${p.id}">${svg('undo', 'p')}Cancelar venda</button>` : ''}
+        ${emAberto(p) ? `<button class="btn perigo" data-a="excluirComanda" data-id="${p.id}">${svg('trash', 'p')}Excluir</button>` : ''}
+        ${p.status === 'cancelado' ? `<button class="btn verde" data-a="restaurar" data-id="${p.id}">${svg('undo', 'p')}Voltar comanda</button>` : ''}
+      </div>
+    </div>`;
+}
+A.addNaComanda = d => abrirSheet(() => {
+  const p = pedido(d.id);
+  const q = {}; p.itens.forEach(i => (q[i.produto_id] = (q[i.produto_id] || 0) + i.qtd));
+  return `${cab(`Pôr em ${titulo(p)}`, `Total agora ${brl(p.subtotal)}`)}
+    ${seletorProdutos(p.id)}
+    <div class="rodape-sheet"><button class="btn sol gg bloco" data-a="fechar">${svg('check')}Pronto</button></div>`;
+}, { dinamica: true });
+
+A.mudarDestino = d => {
+  const p = pedido(d.id);
+  S.dest = { id: p.id, mesa: p.mesa || '', cliente_nome: p.cliente_nome || '', cliente_id: p.cliente_id || null, tipo: p.tipo || 'local', endereco: p.endereco || '' };
+  abrirSheet(() => `${cab('Tipo e cliente', `Comanda #${p.numero}`)}${blocoDestino('dest')}
+    <div class="rodape-sheet"><button class="btn marca gg bloco" data-a="salvarDestino">Salvar</button></div>`);
+};
+A.salvarDestino = async () => {
+  const d = S.dest;
+  if (faltaNome('dest')) return;
+  const p = pedido(d.id), deliv = d.tipo === 'delivery';
+  await salvarPedido(d.id, { mesa: deliv ? '' : d.mesa.trim(), cliente_nome: d.cliente_nome.trim(), cliente_id: d.cliente_id,
+    tipo: d.tipo, entrega: deliv ? (p.entrega || 'aguardando') : null });
+  fecharSheet(); toast('Comanda atualizada');
+};
+
+// ---------- imprimir / WhatsApp ----------
+function textoComanda(p) {
+  const l = [`*COMANDA #${p.numero}*`, dataHora(p.criado_em)];
+  if (ehDelivery(p)) l.push('*DELIVERY*');
+  if (p.mesa) l.push(`Mesa: ${p.mesa}`);
+  if (p.cliente_nome) l.push(`Cliente: ${p.cliente_nome}`);
+  if (ehDelivery(p) && p.endereco) l.push(`Endereço: ${p.endereco}`);
+  l.push('');
+  p.itens.forEach(it => {
+    l.push(`${it.qtd}x ${it.nome}${it.novo ? ' [NOVO]' : ''}`);
+    (it.opcoes || []).forEach(o => l.push(`   - ${o.nome}`));
+    if (it.obs) l.push(`   Obs: ${it.obs}`);
+  });
+  if (p.obs) l.push('', `OBS: ${p.obs}`);
+  return l.join('\n');
+}
+A.comanda = d => {
+  const p = pedido(d.id); S.comandaTxt = p.id;
+  abrirSheet(() => {
+    const t = textoComanda(pedido(S.comandaTxt));
+    return `${cab('Imprimir ou enviar', `${titulo(p)} · #${p.numero}`)}
+      <pre class="cartao" style="white-space:pre-wrap;font:15px/1.45 ui-monospace,Consolas,monospace;margin:0;padding:14px 16px">${esc(t.replace(/\*/g, ''))}</pre>
+      <div class="rodape-sheet"><div class="linha-btns">
+        <a class="btn verde" href="https://wa.me/?text=${encodeURIComponent(t)}" target="_blank" rel="noopener">${svg('message', 'p')}WhatsApp</a>
+        <button class="btn suave" data-a="copiarComanda">${svg('copy', 'p')}Copiar</button>
+        <button class="btn suave" data-a="imprimirComanda">${svg('printer', 'p')}Imprimir</button>
+      </div></div>`;
+  }, { dinamica: true });
+};
+A.copiarComanda = async () => {
+  const t = textoComanda(pedido(S.comandaTxt)).replace(/\*/g, '');
+  try { await navigator.clipboard.writeText(t); toast('Comanda copiada'); }
+  catch { toast('Não foi possível copiar', true); }
+};
+A.imprimirComanda = () => {
+  const p = pedido(S.comandaTxt);
+  const html = `<!doctype html><html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+  <title>Comanda #${p.numero}</title><style>
+  @page { size: 72mm auto; margin: 2mm; } body { font: 14px/1.35 ui-monospace, monospace; width: 68mm; margin: 0 auto; color: #000; }
+  h1 { font-size: 22px; margin: 0 0 4px; text-align: center; } .c { text-align: center; } hr { border: 0; border-top: 1px dashed #000; margin: 6px 0; }
+  .i { margin-top: 6px; font-weight: bold; font-size: 16px; } .o { padding-left: 12px; } .n { background: #000; color: #fff; padding: 0 3px; }
+  </style></head><body>
+  <h1>COMANDA #${p.numero}</h1><div class="c">${dataHora(p.criado_em)}</div>
+  ${ehDelivery(p) ? '<h1>DELIVERY</h1>' : ''}${p.mesa ? `<div>Mesa: <b>${esc(p.mesa)}</b></div>` : ''}${p.cliente_nome ? `<div>Cliente: <b>${esc(p.cliente_nome)}</b></div>` : ''}${ehDelivery(p) && p.endereco ? `<div>Endereço: <b>${esc(p.endereco)}</b></div>` : ''}<hr>
+  ${p.itens.map(it => `<div class="i">${it.qtd}x ${esc(it.nome)} ${it.novo ? '<span class="n">NOVO</span>' : ''}</div>
+    ${(it.opcoes || []).map(o => `<div class="o">- ${esc(o.nome)}</div>`).join('')}${it.obs ? `<div class="o">Obs: ${esc(it.obs)}</div>` : ''}`).join('')}
+  ${p.obs ? `<hr><div><b>OBS:</b> ${esc(p.obs)}</div>` : ''}<hr>
+  </body></html>`;
+  const w = window.open('', '_blank');
+  if (w) { w.document.write(html); w.document.close(); w.focus(); setTimeout(() => w.print(), 300); }
+  else {
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([html.replace('</body>', '<script>onload = () => print()<\/script></body>')], { type: 'text/html' }));
+    a.download = `comanda-${p.numero}.html`; a.click();
+    toast('Arquivo da comanda baixado');
+  }
+};
+
+// ============================================================
+//  Tela: Comandas
+// ============================================================
+VIEWS.pedidos = () => {
+  const hoje = hojeStr();
+  const filtros = {
+    abertas: ['Abertas', emAberto],
+    entregar: ['A entregar', p => naCozinha(p)],
+    delivery: ['Delivery', p => ehDelivery(p) && p.status !== 'cancelado' && p.entrega !== 'concluida'],
+    hoje: ['Todas de hoje', p => p.dia === hoje],
+    excluidas: ['Excluídas', p => p.status === 'cancelado' && p.dia === hoje],
+  };
+  if (!filtros[S.filtroPedidos]) S.filtroPedidos = 'abertas';
+  const [, fn] = filtros[S.filtroPedidos];
+  let lista = S.pedidos.filter(fn);
+  if (S.filtroPedidos === 'hoje') lista = [...lista].reverse();
+  return `<div class="cabeca"><h2>Comandas</h2></div>
+    <div class="pilulas">${Object.entries(filtros).map(([k, [nome, f]]) =>
+      `<button class="pilula-btn ${k === S.filtroPedidos ? 'sel' : ''}" data-a="filtroPed" data-k="${k}">${nome}<span class="q">${S.pedidos.filter(f).length}</span></button>`).join('')}</div>
+    ${lista.length ? `<div class="cmds">${lista.map(p => linhaComanda(p)).join('')}</div>` : vazio('receipt', 'Nenhuma comanda aqui')}`;
+};
+A.filtroPed = d => { S.filtroPedidos = d.k; render(); };
+
+// ============================================================
+//  Tela: Cozinha
+// ============================================================
+VIEWS.cozinha = () => {
+  const fila = S.pedidos.filter(p => ['novo', 'preparo'].includes(p.status));
+  const prontos = S.pedidos.filter(p => p.status === 'pronto');
+  const ticket = p => {
+    const m = minutos(p.criado_em);
+    return `<article class="ticket st-${p.status}">
+      <div class="cab-t"><span class="numero">#${p.numero}</span>
+        <div class="ident"><b>${titulo(p)}${ehDelivery(p) ? ' · Delivery' : ''}</b><span>${p.mesa && p.cliente_nome ? esc(p.cliente_nome) + ' · ' : ''}${hora(p.criado_em)} · ${STATUS[p.status][0]}</span></div>
+        <span class="tempo ${m >= 20 && p.status !== 'pronto' ? 'atrasado' : ''}">${svg('clock', 'p')}${m} min</span></div>
+      <ul>${p.itens.map(it => `<li class="${it.entregue ? 'feito' : ''}"><span class="q">${it.qtd}×</span><span>${esc(it.nome)}${it.novo ? '<span class="novo-tag">novo</span>' : ''}${it.entregue ? '<span class="novo-tag ok">entregue</span>' : ''}
+        ${(it.opcoes || []).map(o => `<span class="op ${/^sem /i.test(o.nome) ? 'tira' : ''}">${esc(o.nome)}</span>`).join('')}
+        ${it.obs ? `<span class="op">Obs.: ${esc(it.obs)}</span>` : ''}</span></li>`).join('')}</ul>
+      ${p.obs ? `<div class="obs">${svg('note', 'p')}${esc(p.obs)}</div>` : ''}
+      <div class="rodape-t">
+        ${p.status === 'novo' ? `<button class="btn sol gg bloco" data-a="iniciar" data-id="${p.id}">${svg('flame')}Começar a fazer</button>` : ''}
+        ${p.status === 'preparo' ? `<button class="btn verde gg bloco" data-a="pronto" data-id="${p.id}">${svg('bell')}Está pronto</button>` : ''}
+        ${p.status === 'pronto' ? `<p class="muted pequeno" style="margin:0">Pronto às ${hora(p.pronto_em)} · esperando o garçom levar</p>` : ''}
+      </div></article>`;
+  };
+  return `<div class="cabeca"><h2>Cozinha</h2><span class="muted">${plural(fila.length, 'na fila', 'na fila')}</span></div>
+    ${fila.length ? `<div class="fila">${fila.map(ticket).join('')}</div>` : vazio('checkCircle', 'Nenhum pedido na fila', 'Os pedidos novos aparecem aqui com um aviso sonoro.')}
+    ${prontos.length ? `<h3 class="subtitulo">Prontos, esperando entrega <span class="conta">${prontos.length}</span></h3><div class="fila">${prontos.map(ticket).join('')}</div>` : ''}`;
+};
+A.iniciar = async d => { await salvarPedido(d.id, { status: 'preparo' }); };
+A.pronto = async d => {
+  const p = pedido(d.id);
+  await salvarPedido(d.id, { status: 'pronto', pronto_em: agoraISO(), itens: p.itens.map(i => ({ ...i, novo: false })) });
+  toast(`#${p.numero} pronto`);
+};
+
+// ============================================================
+//  Tela: Caixa
+// ============================================================
+function resumoCaixa(peds, trocoInicial) {
+  const f = { dinheiro: 0, pix: 0, credito: 0, debito: 0 };
+  let total = 0, descontos = 0;
+  const grupos = new Set();
+  peds.forEach(p => {
+    total += +p.total; descontos += +p.desconto;
+    (p.pagamentos || []).forEach(x => (f[x.forma] = (f[x.forma] || 0) + +x.valor));
+    f.dinheiro -= +p.troco || 0;
+    grupos.add(p.pagamento_grupo || p.id);
+  });
+  Object.keys(f).forEach(k => (f[k] = r2(f[k])));
+  return { vendas: grupos.size, total: r2(total), descontos: r2(descontos), formas: f,
+    troco_inicial: r2(trocoInicial), esperado_dinheiro: r2(+trocoInicial + f.dinheiro) };
+}
+VIEWS.caixa = () => {
+  const cx = caixaAberto();
+  const abertas = S.pedidos.filter(emAberto);
+  [...S.sel].forEach(id => { if (!abertas.some(p => p.id === id)) S.sel.delete(id); });
+  if (abertas.length < 2 && S.juntar && !S.sel.size) S.juntar = false;
+  const r = cx ? resumoCaixa(S.pedidosCaixa, cx.troco_inicial) : null;
+  const anteriores = S.caixas.filter(c => c.fechado_em).slice(0, 8);
+  const pagas = S.pedidosCaixa.filter(p => p.pago && p.pago_em).sort((a, b) => b.pago_em.localeCompare(a.pago_em));
+  const excluidas = S.pedidos.filter(p => p.status === 'cancelado' && p.dia === hojeStr());
+  return `${cx ? `<div class="faixa-caixa"><span class="ponto"></span>
+        <button class="info" data-a="resumoCaixa"><span><small>Aberto desde ${hora(cx.aberto_em)}</small><b>${brl(r.total)}</b></span></button>
+        <button class="btn peq suave so-ico" data-a="contarDinheiro" aria-label="Calculadora de dinheiro" title="Contar dinheiro">${svg('calc')}</button>
+        <button class="btn peq suave" data-a="fecharCaixa">${svg('lock', 'p')}Fechar</button></div>`
+    : `<div class="faixa-caixa fechado"><span class="ponto"></span>
+        <span class="info"><span>Caixa fechado <small>abra para receber</small></span></span>
+        <button class="btn peq suave so-ico" data-a="contarDinheiro" aria-label="Calculadora de dinheiro" title="Contar dinheiro">${svg('calc')}</button>
+        <button class="btn peq verde" data-a="abrirCaixa">Abrir caixa</button></div>`}
+    <button class="btn marca gg bloco" style="margin-top:14px" data-a="novaComanda">${svg('plus')}Nova comanda</button>
+    <div class="cabeca" style="margin-top:20px"><h2 style="font-size:20px">Comandas abertas <span class="conta">${abertas.length}</span></h2>
+      ${abertas.length > 1 && !S.juntar ? `<button class="btn peq suave" data-a="juntar">${svg('layers', 'p')}Juntar</button>` : ''}</div>
+    ${S.juntar ? `<div class="aviso-juntar">${svg('layers')}<span>Toque nas comandas que vão ser pagas juntas</span>
+      <button class="btn peq fantasma" data-a="sairJuntar">Cancelar</button></div>` : ''}
+    ${abertas.length ? `<div class="cmds">${abertas.map(p => linhaComanda(p, { juntar: S.juntar })).join('')}</div>`
+      : vazio('checkCircle', 'Nenhuma comanda aberta', 'Tudo recebido por aqui.')}
+    ${cx && pagas.length ? `<h3 class="subtitulo">Recebidas neste caixa <span class="conta">${pagas.length}</span></h3>
+      <div class="lista-c">${pagas.map(p => `<div class="linha-c venda">
+        <button class="abrir" data-a="abrirComanda" data-id="${p.id}"><span class="meio"><b>${titulo(p)}</b><span>#${p.numero} · ${hora(p.pago_em)} · ${(p.pagamentos || []).map(x => FORMAS[x.forma][1]).join(' + ')}${p.pagamento_grupo ? ' · junto' : ''}</span></span>
+        <span class="fim">${brl(p.total)}</span></button>
+        <button class="btn peq perigo" data-a="cancelarBaixa" data-id="${p.id}" aria-label="Cancelar venda de ${esc(tituloTxt(p))}">${svg('undo', 'p')}Cancelar</button></div>`).join('')}</div>` : ''}
+    ${excluidas.length ? `<h3 class="subtitulo">Excluídas hoje <span class="conta">${excluidas.length}</span></h3>
+      <p class="muted pequeno" style="margin:-4px 2px 10px">Toque para ver. Dá para voltar a comanda se foi excluída por engano.</p>
+      <div class="cmds">${excluidas.map(p => linhaComanda(p)).join('')}</div>` : ''}
+    ${anteriores.length ? `<h3 class="subtitulo">Caixas anteriores</h3>
+      <div class="lista-c">${anteriores.map(c => {
+        const dif = c.dinheiro_contado != null && c.resumo ? r2(c.dinheiro_contado - c.resumo.esperado_dinheiro) : null;
+        return `<button class="linha-c" data-a="verCaixa" data-id="${c.id}">
+          <span class="meio"><b>${dataHora(c.aberto_em)} até ${hora(c.fechado_em)}</b>
+          <span>${esc(c.fechado_por || '')} · ${plural(c.resumo?.vendas ?? 0, 'venda', 'vendas')}${dif ? ` · <span style="color:var(--perigo)">diferença ${brl(dif)}</span>` : ''}</span></span>
+          <span class="fim">${brl(c.resumo?.total || 0)}</span>${svg('chevron', 'p')}</button>`;
+      }).join('')}</div>` : ''}`;
+};
+// lançar uma comanda sem sair da tela do caixa
+A.novaComanda = () => abrirSheet(() => {
+  const c = S.carrinho;
+  const q = {}; c.itens.forEach(i => (q[i.produto_id] = (q[i.produto_id] || 0) + i.qtd));
+  const n = c.itens.reduce((s, i) => s + i.qtd, 0);
+  return `${cab('Nova comanda', n ? `${plural(n, 'item', 'itens')} · ${brl(soma(c.itens))}` : 'Toque nos produtos')}
+    ${seletorProdutos('carrinho')}
+    <div class="rodape-sheet">
+      <button class="btn sol gg bloco" data-a="revisar" ${n ? '' : 'disabled'}>${n ? `Continuar · ${brl(soma(c.itens))}` : 'Escolha os produtos'}${n ? svg('chevron', 'p') : ''}</button>
+    </div>`;
+}, { dinamica: true });
+A.juntar = () => { S.juntar = true; S.sel.clear(); render(); };
+A.sairJuntar = () => { S.juntar = false; S.sel.clear(); render(); };
+A.marcar = d => {
+  if (S.sel.has(d.id)) S.sel.delete(d.id); else S.sel.add(d.id);
+  render();
+};
+A.limparSel = () => A.sairJuntar();
+function barraSelecao(temNav) {
+  if (!S.juntar) return '';
+  const peds = [...S.sel].map(pedido).filter(emAberto);
+  return `<div class="barra-acao ${temNav ? '' : 'sem-nav'}">
+    <button class="limpar" data-a="sairJuntar" aria-label="Cancelar">${svg('x')}</button>
+    <div class="resumo"><small>${peds.length ? plural(peds.length, 'comanda marcada', 'comandas marcadas') : 'Nenhuma marcada'}</small><b>${brl(peds.reduce((s, p) => s + +p.subtotal, 0))}</b></div>
+    <button class="btn sol" data-a="cobrarSel" ${peds.length ? '' : 'disabled'}>${peds.length > 1 ? 'Receber juntas' : 'Receber'}</button></div>`;
+}
+A.cobrarSel = () => abrirPagamento([...S.sel]);
+A.resumoCaixa = async () => {
+  const cx = caixaAberto(); if (!cx) return;
+  const r = resumoCaixa(await db.pedidosDoCaixa(cx.id), cx.troco_inicial);
+  abrirSheet(() => `${cab('Caixa aberto', `desde ${dataHora(cx.aberto_em)} · ${esc(cx.aberto_por || '')}`)}${tabelaResumo(r)}
+    <div class="rodape-sheet"><button class="btn suave bloco" data-a="fechar">Voltar</button></div>`);
+};
+
+A.abrirCaixa = () => {
+  if (caixaAberto()) { toast('Já existe um caixa aberto', true); return; }
+  abrirSheet(() => `${cab('Abrir caixa', `${dataHora(agoraISO())} · ${esc(S.me.nome)}`)}
+    <form data-f="abrirCaixa">
+      <label class="campo"><span>Troco que já está na gaveta</span>
+        <input class="input" name="troco" inputmode="decimal" placeholder="0,00" autofocus></label>
+      <button class="btn verde gg bloco" type="submit">Abrir caixa</button></form>`);
+};
+F.abrirCaixa = async f => {
+  await carregar('caixas');
+  if (caixaAberto()) { fecharSheet(); toast('Outro aparelho já abriu o caixa', true); render(); return; }
+  await db.insert('caixas', { aberto_em: agoraISO(), aberto_por: S.me.nome, troco_inicial: r2(num(f.troco.value)) });
+  await carregar('caixas'); fecharSheet(); render(); repintarDinamicas(); toast('Caixa aberto');
+};
+A.fecharCaixa = async () => {
+  const cx = caixaAberto();
+  const peds = await db.pedidosDoCaixa(cx.id);
+  const r = resumoCaixa(peds, cx.troco_inicial);
+  const abertas = S.pedidos.filter(emAberto).length;
+  S.fc = { cx, r }; S.cont = {};
+  abrirSheet(() => `${cab('Fechar caixa', `Aberto em ${dataHora(cx.aberto_em)} por ${esc(cx.aberto_por || '')}`)}
+    ${tabelaResumo(r)}
+    ${abertas ? `<div class="obs" style="margin-top:12px">${svg('alert', 'p')}${plural(abertas, 'comanda continua aberta', 'comandas continuam abertas')} para o próximo caixa.</div>` : ''}
+    <form data-f="fecharCaixa" style="margin-top:16px">
+      <label class="campo"><span>Quanto dinheiro tem na gaveta?</span>
+        <input class="input" id="fc-contado" name="contado" inputmode="decimal" placeholder="${fmtNum(r.esperado_dinheiro)}" data-i="fcContado"></label>
+      <details class="cont-box"><summary>${svg('calc', 'p')}Contar notas e moedas<small>põe quantas tem de cada uma</small></summary>${contador('fc')}</details>
+      <div id="fc-dif" class="resumo-pag ok" style="display:none;margin:-4px 0 14px"></div>
+      <label class="campo"><span>Observação (opcional)</span><input class="input" name="obs"></label>
+      <button class="btn marca gg bloco" type="submit">${svg('lock')}Fechar caixa</button></form>`);
+};
+// ---------- contagem fácil de dinheiro (notas e moedas) ----------
+const NOTAS = [2, 5, 10, 20, 50, 100, 200], MOEDAS = [0.05, 0.1, 0.25, 0.5, 1];
+const totalCont = () => r2(Object.entries(S.cont || {}).reduce((s, [v, q]) => s + +v * q, 0));
+function contador(alvo) {
+  const item = v => {
+    const q = S.cont?.[v] || '';
+    return `<label class="cont-item"><span class="cont-v">${v < 1 ? 'R$ ' + fmtNum(v) : 'R$ ' + v}</span>
+      <input class="input" inputmode="numeric" pattern="[0-9]*" data-i="cont" data-v="${v}" data-alvo="${alvo}" value="${q}" placeholder="0" aria-label="Quantidade de ${brl(v)}">
+      <small id="cs-${alvo}-${String(v).replace('.', '_')}">${q ? brl(v * q) : ''}</small></label>`;
+  };
+  return `<div class="contador">
+    <h4>Notas</h4><div class="cont-grade">${NOTAS.map(item).join('')}</div>
+    <h4>Moedas</h4><div class="cont-grade">${MOEDAS.map(item).join('')}</div>
+    <div class="cont-total"><span>Total contado</span><b id="ct-${alvo}">${brl(totalCont())}</b></div></div>`;
+}
+I.cont = (d, el) => {
+  const q = Math.max(0, parseInt(el.value.replace(/\D/g, '')) || 0);
+  S.cont = S.cont || {};
+  if (q) S.cont[d.v] = q; else delete S.cont[d.v];
+  const sub = document.getElementById(`cs-${d.alvo}-${d.v.replace('.', '_')}`); if (sub) sub.textContent = q ? brl(+d.v * q) : '';
+  const t = totalCont(), tot = document.getElementById('ct-' + d.alvo); if (tot) tot.textContent = brl(t);
+  if (d.alvo === 'fc') { const inp = document.getElementById('fc-contado'); if (inp) { inp.value = t ? fmtNum(t) : ''; I.fcContado({}, inp); } }
+};
+A.contarDinheiro = () => {
+  S.cont = {};
+  abrirSheet(() => `${cab('Contar dinheiro', 'Ponha quantas notas e moedas tem de cada')}${contador('livre')}
+    <div class="rodape-sheet"><div class="linha-btns">
+      <button class="btn suave" data-a="limparCont">Limpar</button>
+      <button class="btn marca" style="flex:2" data-a="fechar">Pronto</button></div></div>`);
+};
+A.recarregar = () => location.reload();
+// foto que não carrega some, sem deixar ícone quebrado
+document.addEventListener('error', e => { if (e.target?.tagName === 'IMG') e.target.style.visibility = 'hidden'; }, true);
+A.limparCont = () => { S.cont = {}; repintarTopo(); };
+function tabelaResumo(r) {
+  return `<div class="cartao"><table class="tabela">
+    <tr><td>Vendas</td><td class="n">${r.vendas}</td></tr>
+    ${Object.entries(FORMAS).map(([k, [, n]]) => `<tr><td>${n}${k === 'dinheiro' ? ' <small class="muted">(já sem troco)</small>' : ''}</td><td class="n">${brl(r.formas[k] || 0)}</td></tr>`).join('')}
+    <tr><td>Descontos dados</td><td class="n">${brl(r.descontos)}</td></tr>
+    <tr><td class="forte">Total recebido</td><td class="n forte">${brl(r.total)}</td></tr>
+    <tr><td>Troco inicial</td><td class="n">${brl(r.troco_inicial)}</td></tr>
+    <tr><td class="forte">Dinheiro que deve ter na gaveta</td><td class="n forte">${brl(r.esperado_dinheiro)}</td></tr>
+  </table></div>`;
+}
+I.fcContado = (d, el) => {
+  const box = $('#fc-dif'); if (!el.value.trim()) { box.style.display = 'none'; return; }
+  const dif = r2(num(el.value) - S.fc.r.esperado_dinheiro);
+  box.style.display = 'block';
+  box.className = 'resumo-pag ' + (dif === 0 ? 'ok' : 'erro');
+  box.textContent = dif === 0 ? 'Caixa confere' : dif > 0 ? `Sobrando ${brl(dif)}` : `Faltando ${brl(-dif)}`;
+};
+F.fecharCaixa = async f => {
+  if (!f.contado.value.trim() && !confirm('Fechar sem dizer quanto dinheiro tem na gaveta?')) return;
+  if (!confirm('Confirmar o fechamento do caixa?')) return;
+  const { cx } = S.fc;
+  const peds = await db.pedidosDoCaixa(cx.id);
+  await db.update('caixas', cx.id, {
+    fechado_em: agoraISO(), fechado_por: S.me.nome, obs: f.obs.value.trim() || null,
+    dinheiro_contado: f.contado.value.trim() ? r2(num(f.contado.value)) : null,
+    resumo: resumoCaixa(peds, cx.troco_inicial),
+  });
+  await carregar('caixas'); fecharSheet(); render(); toast('Caixa fechado');
+};
+A.verCaixa = d => {
+  const c = S.caixas.find(x => x.id === d.id);
+  abrirSheet(() => `${cab('Resumo do caixa', `${dataHora(c.aberto_em)} até ${dataHora(c.fechado_em)}`)}
+    <p class="muted pequeno" style="margin-top:0">Aberto por ${esc(c.aberto_por || '')} · fechado por ${esc(c.fechado_por || '')}</p>
+    ${c.resumo ? tabelaResumo(c.resumo) : ''}
+    ${c.dinheiro_contado != null ? `<div class="cartao"><div class="total-linha"><span>Dinheiro contado</span><b>${brl(c.dinheiro_contado)}</b></div>
+      <div class="total-linha"><span>Diferença</span><b>${brl(r2(c.dinheiro_contado - (c.resumo?.esperado_dinheiro || 0)))}</b></div></div>` : ''}
+    ${c.obs ? `<div class="obs" style="margin-top:12px">${svg('note', 'p')}${esc(c.obs)}</div>` : ''}`);
+};
+
+// ---------- receber (uma ou várias comandas) ----------
+A.cobrar = d => abrirPagamento([d.id]);
+function abrirPagamento(ids) {
+  const peds = ids.map(pedido).filter(emAberto);
+  if (!peds.length) { toast('Essa comanda não está mais aberta', true); return; }
+  S.pag = { ids: peds.map(p => p.id), tipo: 'R$', desc: '', pags: [], foco: null };
+  abrirSheet(sheetPagamento, {
+    dinamica: true,
+    depois: sh => { const i = sh.querySelector('[data-foco]'); if (i) { i.focus(); i.select(); S.pag.foco = null; } },
+  });
+}
+function calcPag() {
+  const peds = S.pag.ids.map(pedido).filter(Boolean);
+  const sub = r2(peds.reduce((s, p) => s + +p.subtotal, 0));
+  let d = S.pag.tipo === '%' ? sub * num(S.pag.desc) / 100 : num(S.pag.desc);
+  d = r2(Math.min(Math.max(d, 0), sub));
+  const total = r2(sub - d);
+  const pago = r2(S.pag.pags.reduce((s, x) => s + num(x.valor), 0));
+  const din = r2(S.pag.pags.filter(x => x.forma === 'dinheiro').reduce((s, x) => s + num(x.valor), 0));
+  const exc = r2(pago - total);
+  let estado, msg;
+  if (!S.pag.pags.length) { estado = 'falta'; msg = 'Escolha como vai pagar'; }
+  else if (exc < 0) { estado = 'falta'; msg = `Falta ${brl(-exc)}`; }
+  else if (exc > din + 0.001) { estado = 'erro'; msg = 'Passou do total. Só dinheiro pode ter troco.'; }
+  else if (exc > 0) { estado = 'troco'; msg = `Troco ${brl(exc)}`; }
+  else { estado = 'ok'; msg = 'Valor certo'; }
+  return { peds, sub, d, total, pago, troco: exc > 0 ? exc : 0, estado, msg, pode: ['ok', 'troco'].includes(estado) };
+}
+function sheetPagamento() {
+  const c = calcPag(), cx = caixaAberto(), varias = c.peds.length > 1;
+  const titulos = c.peds.map(p => titulo(p) + (p.mesa && p.cliente_nome ? ` (${esc(p.cliente_nome)})` : '')).join(', ');
+  return `${cab(varias ? `Receber ${c.peds.length} comandas` : 'Receber', titulos)}
+    ${!cx ? `<div class="painel-caixa fechado" style="margin-bottom:16px"><span class="ponto"></span><div class="txt"><b>Caixa fechado</b><span>Abra para poder receber</span></div>
+      <button class="btn verde peq" data-a="abrirCaixa">Abrir</button></div>` : ''}
+    ${varias ? `<div class="junta">${c.peds.map(p => `<div class="total-linha"><span>${titulo(p)} <span class="muted">#${p.numero}</span></span><span>${brl(p.subtotal)}</span></div>`).join('')}</div>` : ''}
+    <div class="total-linha"><span>Desconto</span>
+      <span style="display:flex;gap:6px;align-items:center">
+        <span class="seg"><button class="${S.pag.tipo === 'R$' ? 'sel' : ''}" data-a="pagTipo" data-t="R$">R$</button><button class="${S.pag.tipo === '%' ? 'sel' : ''}" data-a="pagTipo" data-t="%">%</button></span>
+        <input class="input" style="width:96px;min-height:46px;text-align:right" inputmode="decimal" placeholder="0" value="${esc(S.pag.desc)}" data-i="pagDesc"></span></div>
+    <div class="total-linha grande"><span>Total</span><span id="pag-total">${brl(c.total)}</span></div>
+    <div class="bloco-sheet" style="margin-top:14px"><h4>Como vai pagar?</h4>
+      <div class="formas">${Object.entries(FORMAS).map(([k, [ic, n]]) => `<button class="forma ${S.pag.pags.some(x => x.forma === k) ? 'sel' : ''}" data-a="pagAdd" data-f="${k}">${svg(ic)}${n}</button>`).join('')}</div></div>
+    <div id="pag-lista">${S.pag.pags.map((x, i) => linhaPag(x, i, c)).join('')}</div>
+    <div id="pag-resumo" class="resumo-pag ${c.estado}">${c.msg}</div>
+    <div class="rodape-sheet"><button class="btn verde gg bloco" id="pag-ok" data-a="pagConfirmar" ${c.pode && cx ? '' : 'disabled'}>${svg('check')}Confirmar recebimento</button></div>`;
+}
+function linhaPag(x, i, c) {
+  let notas = '';
+  if (x.forma === 'dinheiro') {
+    const outros = r2(S.pag.pags.reduce((s, y, j) => s + (j === i ? 0 : num(y.valor)), 0));
+    const resta = r2(Math.max(0, c.total - outros));
+    const cedulas = [5, 10, 20, 50, 100, 200].filter(v => v > resta).slice(0, 3);
+    notas = `<div class="notas">${resta > 0 ? `<button data-a="pagNota" data-ix="${i}" data-v="${resta}">Exato</button>` : ''}
+      ${cedulas.map(v => `<button data-a="pagNota" data-ix="${i}" data-v="${v}">${brl(v)}</button>`).join('')}</div>`;
+  }
+  return `<div class="pag-linha"><span class="nome">${svg(FORMAS[x.forma][0], 'p')}${FORMAS[x.forma][1]}</span>
+      <input class="input" inputmode="decimal" value="${esc(x.valor)}" data-i="pagVal" data-ix="${i}" ${i === S.pag.foco ? 'data-foco' : ''} aria-label="Valor em ${FORMAS[x.forma][1]}">
+      <button class="lixo" data-a="pagDel" data-ix="${i}" aria-label="Tirar ${FORMAS[x.forma][1]}">${svg('trash')}</button></div>${notas}`;
+}
+function atualizarPag() {
+  const c = calcPag(), cx = caixaAberto();
+  $('#pag-total').textContent = brl(c.total);
+  const r = $('#pag-resumo');
+  r.className = 'resumo-pag ' + c.estado; r.textContent = c.msg;
+  $('#pag-ok').disabled = !(c.pode && cx);
+}
+A.pagTipo = d => { S.pag.tipo = d.t; repintarTopo(); };
+I.pagDesc = (d, el) => { S.pag.desc = el.value; atualizarPag(); };
+I.pagVal = (d, el) => { S.pag.pags[+d.ix].valor = el.value; atualizarPag(); };
+A.pagAdd = d => {
+  const ex = S.pag.pags.findIndex(x => x.forma === d.f);
+  if (ex >= 0) { S.pag.foco = ex; repintarTopo(); return; }
+  const c = calcPag(), falta = r2(c.total - c.pago);
+  S.pag.pags.push({ forma: d.f, valor: falta > 0 ? fmtNum(falta) : '' });
+  S.pag.foco = d.f === 'dinheiro' ? null : S.pag.pags.length - 1;
+  repintarTopo();
+};
+A.pagNota = d => { S.pag.pags[+d.ix].valor = fmtNum(+d.v); repintarTopo(); };
+A.pagDel = d => { S.pag.pags.splice(+d.ix, 1); repintarTopo(); };
+
+// divide um valor entre partes proporcionais, sem perder centavos
+function repartir(valor, pesos) {
+  const totalPeso = pesos.reduce((s, x) => s + x, 0);
+  let resto = r2(valor);
+  return pesos.map((w, i) => {
+    if (i === pesos.length - 1) return r2(resto);
+    const v = r2(totalPeso ? valor * w / totalPeso : valor / pesos.length);
+    resto = r2(resto - v); return v;
+  });
+}
+A.pagConfirmar = async (d, el) => {
+  const c = calcPag(), cx = caixaAberto();
+  if (!c.pode || !cx) return;
+  el.disabled = true;
+  const pags = S.pag.pags.map(x => ({ forma: x.forma, valor: r2(num(x.valor)) })).filter(x => x.valor > 0);
+  const peds = c.peds;
+  const grupo = peds.length > 1 ? uid() : null;
+  const descs = repartir(c.d, peds.map(p => +p.subtotal));
+  const totais = peds.map((p, i) => r2(+p.subtotal - descs[i]));
+  const pesos = c.total > 0 ? totais : peds.map(p => +p.subtotal);
+  const porForma = pags.map(x => repartir(x.valor, pesos));
+  const trocos = repartir(c.troco, pesos);
+  const agora = agoraISO();
+  try {
+    for (let i = 0; i < peds.length; i++) {
+      await salvarPedido(peds[i].id, {
+        pago: true, pago_em: agora, pago_por: S.me.nome, caixa_id: cx.id, pagamento_grupo: grupo,
+        desconto: descs[i], total: totais[i], troco: trocos[i],
+        pagamentos: pags.map((x, j) => ({ forma: x.forma, valor: porForma[j][i] })).filter(x => x.valor > 0),
+      });
+      S.sel.delete(peds[i].id);
+    }
+  } finally {
+    await carregar('pedidos'); await fecharTodas(); render();
+  }
+  S.juntar = false;
+  toast(`Recebido ${brl(c.total)}${c.troco ? ' · troco ' + brl(c.troco) : ''}`);
+};
+A.cancelarBaixa = async d => {
+  const p = pedido(d.id);
+  const cx = p.caixa_id && S.caixas.find(c => c.id === p.caixa_id);
+  if (cx && cx.fechado_em) { toast('O caixa dessa venda já foi fechado. Não dá para desfazer.', true); return; }
+  const todos = [...new Map([...S.pedidosCaixa, ...S.pedidos].map(x => [x.id, x])).values()];
+  const grupo = p.pagamento_grupo ? todos.filter(x => x.pagamento_grupo === p.pagamento_grupo) : [p];
+  const msg = grupo.length > 1
+    ? `Cancelar a venda de ${grupo.length} comandas recebidas juntas (${grupo.map(tituloTxt).join(', ')})? Elas voltam para as comandas abertas.`
+    : `Cancelar a venda de ${tituloTxt(p)}? Ela volta para as comandas abertas.`;
+  if (!confirm(msg)) return;
+  for (const x of grupo) {
+    await salvarPedido(x.id, { pago: false, pago_em: null, pago_por: null, caixa_id: null, pagamento_grupo: null, pagamentos: [], troco: 0, desconto: 0, total: x.subtotal });
+  }
+  await carregar('pedidos'); render(); repintarDinamicas();
+  toast(grupo.length > 1 ? `${grupo.length} comandas abertas de novo` : 'Recebimento desfeito');
+};
+
+// ============================================================
+//  Tela: Relatórios
+// ============================================================
+function periodo(k) {
+  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
+  const dia = n => { const x = new Date(d0); x.setDate(x.getDate() + n); return x; };
+  switch (k) {
+    case 'hoje': return [d0, dia(1)];
+    case 'ontem': return [dia(-1), d0];
+    case '7d': return [dia(-6), dia(1)];
+    case '30d': return [dia(-29), dia(1)];
+    case 'mes': return [new Date(d0.getFullYear(), d0.getMonth(), 1), dia(1)];
+    default: {
+      const [a, b] = [S.rel.ini, S.rel.fim].map(s => { const [y, m, dd] = s.split('-').map(Number); return new Date(y, m - 1, dd); });
+      const fim = new Date(b); fim.setDate(fim.getDate() + 1); return [a, fim];
+    }
+  }
+}
+async function carregarRelatorio() {
+  S.rel.carregando = true; if (S.view === 'relatorios') render();
+  try {
+    const [ini, fim] = periodo(S.rel.periodo).map(x => x.toISOString());
+    const [peds, cancelados] = await Promise.all([db.pedidosPagosPeriodo(ini, fim), db.pedidosCanceladosPeriodo(ini, fim)]);
+    S.rel.dados = { peds, cancelados };
+  } finally { S.rel.carregando = false; if (S.view === 'relatorios') render(); }
+}
+VIEWS.relatorios = () => {
+  const P = { hoje: 'Hoje', ontem: 'Ontem', '7d': '7 dias', '30d': '30 dias', mes: 'Este mês', custom: 'Escolher datas' };
+  let corpo = '';
+  const D = S.rel.dados;
+  if (S.rel.carregando && !D) corpo = vazio('clock', 'Carregando…');
+  else if (D) {
+    const r = resumoCaixa(D.peds, 0);
+    const mais = {};
+    D.peds.forEach(p => p.itens.forEach(i => {
+      const m = (mais[i.nome] = mais[i.nome] || { q: 0, v: 0 }); m.q += i.qtd; m.v += i.preco * i.qtd;
+    }));
+    const top = Object.entries(mais).sort((a, b) => b[1].q - a[1].q).slice(0, 15);
+    const porDia = {};
+    D.peds.forEach(p => { const k = hojeStr(new Date(p.pago_em)); const x = (porDia[k] = porDia[k] || { n: 0, v: 0 }); x.n++; x.v += +p.total; });
+    const dias = Object.entries(porDia).sort((a, b) => b[0].localeCompare(a[0]));
+    corpo = `<div class="numeros" style="margin-top:0">
+        <div><span>Faturamento</span><b>${brl(r.total)}</b></div>
+        <div><span>Vendas</span><b>${r.vendas}</b></div>
+        <div><span>Valor médio</span><b>${brl(r.vendas ? r.total / r.vendas : 0)}</b></div>
+        <div><span>Descontos</span><b>${brl(r.descontos)}</b></div></div>
+      <h3 class="subtitulo">Por forma de pagamento</h3>
+      <div class="cartao"><table class="tabela">${Object.entries(FORMAS).map(([k, [, n]]) => `<tr><td>${n}</td><td class="n">${brl(r.formas[k] || 0)}</td><td class="n muted">${r.total ? Math.round((r.formas[k] || 0) / r.total * 100) : 0}%</td></tr>`).join('')}</table></div>
+      <h3 class="subtitulo">Mais vendidos</h3>
+      ${top.length ? `<div class="cartao"><table class="tabela"><tr><th>Produto</th><th class="n">Qtd</th><th class="n">Valor</th></tr>
+        ${top.map(([n, m]) => `<tr><td>${esc(n)}</td><td class="n">${m.q}</td><td class="n">${brl(m.v)}</td></tr>`).join('')}</table></div>` : vazio('box', 'Sem vendas no período')}
+      ${dias.length > 1 ? `<h3 class="subtitulo">Por dia</h3><div class="cartao"><table class="tabela"><tr><th>Dia</th><th class="n">Comandas</th><th class="n">Total</th></tr>
+        ${dias.map(([k, x]) => `<tr><td>${k.split('-').reverse().join('/')}</td><td class="n">${x.n}</td><td class="n">${brl(x.v)}</td></tr>`).join('')}</table></div>` : ''}
+      <p class="muted pequeno" style="margin-top:14px">Comandas canceladas no período: <b>${D.cancelados}</b>. Os valores contam pela data do recebimento.</p>`;
+  }
+  return `<div class="cabeca"><h2>Relatórios</h2>${S.rel.carregando ? '<span class="muted pequeno">atualizando…</span>' : ''}</div>
+    <div class="pilulas">${Object.entries(P).map(([k, n]) => `<button class="pilula-btn ${S.rel.periodo === k ? 'sel' : ''}" data-a="relPer" data-k="${k}">${n}</button>`).join('')}</div>
+    ${S.rel.periodo === 'custom' ? `<div class="grade-2">
+      <label class="campo"><span>De</span><input class="input" type="date" value="${S.rel.ini}" data-c="relIni"></label>
+      <label class="campo"><span>Até</span><input class="input" type="date" value="${S.rel.fim}" data-c="relFim"></label></div>` : ''}
+    ${corpo}`;
+};
+A.relPer = d => { S.rel.periodo = d.k; carregarRelatorio(); };
+C.relIni = (d, el) => { S.rel.ini = el.value; carregarRelatorio(); };
+C.relFim = (d, el) => { S.rel.fim = el.value; carregarRelatorio(); };
+
+// ============================================================
+//  Tela: Cadastros
+// ============================================================
+VIEWS.cadastros = () => {
+  const T = { produtos: 'Produtos', clientes: 'Clientes', usuarios: 'Usuários', sistema: 'Sistema' };
+  return `<div class="cabeca"><h2>Cadastros</h2></div>
+    <div class="pilulas">${Object.entries(T).map(([k, n]) => `<button class="pilula-btn ${S.cadTab === k ? 'sel' : ''}" data-a="cadTab" data-k="${k}">${n}</button>`).join('')}</div>
+    ${CAD[S.cadTab]()}`;
+};
+A.cadTab = async d => { S.cadTab = d.k; if (d.k === 'usuarios') S.usuarios = await db.listUsuarios(); render(); };
+const CAD = {};
+
+// ----- produtos -----
+CAD.produtos = () => {
+  if (!S.produtos.length) return `<button class="btn marca bloco" data-a="editProd" style="margin-bottom:12px">${svg('plus', 'p')}Novo produto</button>
+    ${vazio('utensils', 'Nenhum produto')}<button class="btn suave bloco" style="margin-top:12px" data-a="carregarCardapio">Cadastrar o cardápio da Deus Proverá</button>`;
+  const grupos = {};
+  S.produtos.forEach(p => (grupos[p.categoria || 'Outros'] = grupos[p.categoria || 'Outros'] || []).push(p));
+  return `${blocoReajustes()}<button class="btn marca bloco" data-a="editProd">${svg('plus', 'p')}Novo produto</button>
+  ${Object.keys(grupos).sort(ordemCat).map(n => `<h3 class="subtitulo">${esc(n)} <span class="conta">${grupos[n].length}</span></h3>
+  <div class="lista-c">${grupos[n].map(p => `<button class="linha-c ${p.ativo ? '' : 'inativo'}" data-a="editProd" data-id="${p.id}">
+    <span class="mini">${fotoProd(p)}</span>
+    <span class="meio"><b>${esc(p.nome)}</b><span>${p.grupos?.length ? p.grupos.map(g => esc(g.nome)).join(', ') : 'Sem opções'}${p.ativo ? '' : ' · desativado'}</span></span>
+    <span class="fim">${brl(p.preco)}${p.reajuste_em ? `<small>${brl(p.reajuste_preco)} em ${dataBR(p.reajuste_em).slice(0, 5)}</small>` : ''}</span></button>`).join('')}</div>`).join('')}`;
+};
+// reajustes agendados, por data, com "Aplicar agora"
+function blocoReajustes() {
+  const ag = S.produtos.filter(p => p.reajuste_em && p.reajuste_preco != null);
+  if (!ag.length) return '';
+  const datas = [...new Set(ag.map(p => String(p.reajuste_em).slice(0, 10)))].sort();
+  return datas.map(dt => {
+    const ps = ag.filter(p => String(p.reajuste_em).slice(0, 10) === dt);
+    return `<div class="reajuste">
+      <div class="reaj-cab">${svg('clock')}<div><b>Reajuste agendado</b><span>Os preços mudam sozinhos em ${dataBR(dt)}</span></div></div>
+      <div class="reaj-lista">${ps.map(p => `<div><span>${esc(p.nome)}</span><span class="de">${brl(p.preco)}</span>${svg('chevron', 'p')}<b>${brl(p.reajuste_preco)}</b></div>`).join('')}</div>
+      <div class="linha-btns">
+        <button class="btn peq suave" data-a="reajCancelar" data-d="${dt}">Desmarcar</button>
+        <button class="btn peq marca" style="flex:2" data-a="reajAplicar" data-d="${dt}">${svg('check', 'p')}Aplicar agora</button></div></div>`;
+  }).join('') + '<div style="height:14px"></div>';
+}
+const reajDoDia = dt => S.produtos.filter(p => p.reajuste_em && String(p.reajuste_em).slice(0, 10) === dt);
+A.reajAplicar = async (d, el) => {
+  const ps = reajDoDia(d.d); if (!ps.length) return;
+  if (!confirm(`Adiantar o reajuste de ${dataBR(d.d)}?\n\n${ps.map(p => `${p.nome}: ${brl(p.preco)} → ${brl(p.reajuste_preco)}`).join('\n')}\n\nOs preços novos passam a valer agora. Comandas já lançadas não mudam.`)) return;
+  el.disabled = true;
+  for (const p of ps) await db.update('produtos', p.id, { preco: +p.reajuste_preco, reajuste_preco: null, reajuste_em: null });
+  await carregar('produtos'); render(); toast('Preços novos valendo');
+};
+A.reajCancelar = async d => {
+  const ps = reajDoDia(d.d); if (!ps.length) return;
+  if (!confirm(`Desmarcar o reajuste de ${dataBR(d.d)}? Os preços continuam como estão.`)) return;
+  for (const p of ps) await db.update('produtos', p.id, { reajuste_preco: null, reajuste_em: null });
+  await carregar('produtos'); render(); toast('Reajuste desmarcado');
+};
+A.editProd = d => {
+  const p = d.id ? clone(S.produtos.find(x => x.id === d.id)) :
+    { nome: '', preco: '', emoji: '', imagem_url: null, grupos: [], ativo: true, categoria: S.cat || '', ordem: S.produtos.reduce((m, x) => Math.max(m, x.ordem || 0), 0) + 1 };
+  p.preco = p.preco === '' ? '' : fmtNum(p.preco);
+  p.reajuste_preco = p.reajuste_preco != null && p.reajuste_preco !== '' ? fmtNum(p.reajuste_preco) : '';
+  p.reajuste_em = p.reajuste_em ? String(p.reajuste_em).slice(0, 10) : '';
+  p.categoria = p.categoria || '';
+  p.grupos.forEach(g => { g.tipo = g.tipo || 'escolha'; g.opcoes.forEach(o => (o.extra = o.extra ? fmtNum(o.extra) : '')); });
+  S.pe = p;
+  abrirSheet(sheetProduto);
+};
+function sheetProduto() {
+  const p = S.pe;
+  return `${cab(p.id ? 'Editar produto' : 'Novo produto')}
+    <div class="foto-ed"><div class="prev">${fotoProd(p)}</div>
+      <div class="linha-btns" style="flex:1">
+        <label class="btn suave">${svg('camera', 'p')}${p.imagem_url ? 'Trocar foto' : 'Pôr foto'}<input type="file" accept="image/*" data-c="peFoto" hidden></label>
+        ${p.imagem_url ? '<button class="btn perigo" data-a="peSemFoto">Tirar</button>' : ''}</div></div>
+    <label class="campo"><span>Nome</span><input class="input" data-i="pe" data-k="nome" value="${esc(p.nome)}" placeholder="ex.: Acarajé"></label>
+    <label class="campo"><span>Grupo (ex.: Pastel, Refrigerantes)</span>
+      <input class="input" data-i="pe" data-k="categoria" value="${esc(p.categoria)}" list="lista-cats" placeholder="Escolha ou digite">
+      <datalist id="lista-cats">${[...new Set([...ORDEM_CAT, ...S.produtos.map(x => x.categoria).filter(Boolean)])].map(c => `<option value="${esc(c)}">`).join('')}</datalist></label>
+    <div class="grade-2">
+      <label class="campo"><span>Preço (R$)</span><input class="input" data-i="pe" data-k="preco" inputmode="decimal" value="${esc(p.preco)}" placeholder="0,00"></label>
+      <label class="campo"><span>Ordem</span><input class="input" data-i="pe" data-k="ordem" inputmode="numeric" value="${esc(p.ordem)}"></label>
+    </div>
+    <div class="bloco-sheet"><h4>Reajuste agendado <small>opcional</small></h4>
+      <div class="grade-2">
+        <label class="campo"><span>Preço novo (R$)</span><input class="input" data-i="pe" data-k="reajuste_preco" inputmode="decimal" value="${esc(p.reajuste_preco)}" placeholder="0,00"></label>
+        <label class="campo"><span>A partir de</span><input class="input" type="date" data-i="pe" data-k="reajuste_em" value="${esc(p.reajuste_em)}"></label>
+      </div></div>
+    <div class="bloco-sheet"><h4>Opções e ingredientes</h4>
+      ${p.grupos.map((g, gi) => `<div class="grupo-ed">
+        <div class="op-ed" style="margin-top:0"><input class="input" data-i="peG" data-g="${gi}" value="${esc(g.nome)}" placeholder="Nome (ex.: Pimenta, Ingredientes)" style="font-weight:700">
+          <button class="lixo" data-a="peDelG" data-g="${gi}" aria-label="Remover grupo">${svg('trash')}</button></div>
+        <div class="seg" style="margin-top:8px;display:flex">
+          <button style="flex:1" class="${g.tipo !== 'retirar' ? 'sel' : ''}" data-a="peTipo" data-g="${gi}" data-t="escolha">Escolher 1</button>
+          <button style="flex:1" class="${g.tipo === 'retirar' ? 'sel' : ''}" data-a="peTipo" data-g="${gi}" data-t="retirar">Pode tirar</button></div>
+        ${g.opcoes.map((o, oi) => `<div class="op-ed">
+          <input class="input" data-i="peO" data-g="${gi}" data-o="${oi}" data-k="nome" value="${esc(o.nome)}" placeholder="${g.tipo === 'retirar' ? 'Ingrediente (ex.: Vatapá)' : 'Opção (ex.: Grande)'}">
+          ${g.tipo === 'retirar' ? '' : `<input class="input extra" data-i="peO" data-g="${gi}" data-o="${oi}" data-k="extra" value="${esc(o.extra)}" inputmode="decimal" placeholder="+ R$ 0">`}
+          <button class="lixo" data-a="peDelO" data-g="${gi}" data-o="${oi}" aria-label="Remover">${svg('x')}</button></div>`).join('')}
+        <button class="btn peq suave" style="margin-top:8px" data-a="peAddO" data-g="${gi}">${svg('plus', 'p')}${g.tipo === 'retirar' ? 'Ingrediente' : 'Opção'}</button>
+      </div>`).join('')}
+      <button class="btn suave bloco" data-a="peAddG">${svg('plus', 'p')}Grupo de opções</button>
+      <p class="muted pequeno"><b>Escolher 1:</b> o cliente escolhe uma (pimenta, tamanho). O valor extra soma no preço.<br>
+        <b>Pode tirar:</b> já vem no produto e o cliente pode pedir sem (sem vatapá).</p></div>
+    <label class="check"><input type="checkbox" data-c="peAtivo" ${p.ativo ? 'checked' : ''}> Aparece para vender</label>
+    <div class="rodape-sheet"><div class="linha-btns">
+      ${p.id ? '<button class="btn perigo" data-a="peExcluir">Excluir</button>' : ''}
+      <button class="btn marca" data-a="peSalvar" style="flex:2">Salvar</button></div></div>`;
+}
+I.pe = (d, el) => { S.pe[d.k] = el.value; };
+I.peG = (d, el) => { S.pe.grupos[+d.g].nome = el.value; };
+I.peO = (d, el) => { S.pe.grupos[+d.g].opcoes[+d.o][d.k] = el.value; };
+C.peAtivo = (d, el) => { S.pe.ativo = el.checked; };
+A.peAddG = () => { S.pe.grupos.push({ nome: '', tipo: 'escolha', opcoes: [{ nome: '', extra: '' }, { nome: '', extra: '' }] }); repintarTopo(); };
+A.peTipo = d => { S.pe.grupos[+d.g].tipo = d.t; repintarTopo(); };
+A.peDelG = d => { S.pe.grupos.splice(+d.g, 1); repintarTopo(); };
+A.peAddO = d => { S.pe.grupos[+d.g].opcoes.push({ nome: '', extra: '' }); repintarTopo(); };
+A.peDelO = d => { S.pe.grupos[+d.g].opcoes.splice(+d.o, 1); repintarTopo(); };
+A.peSemFoto = () => { S.pe.imagem_url = null; repintarTopo(); };
+C.peFoto = async (d, el) => {
+  const f = el.files[0]; if (!f) return;
+  toast('Enviando foto…');
+  const blob = await reduzirImagem(f, 480);
+  S.pe.imagem_url = await db.uploadImagem(blob);
+  repintarTopo(); toast('Foto carregada');
+};
+function reduzirImagem(file, max) {
+  return new Promise((res, rej) => {
+    const img = new Image();
+    img.onload = () => {
+      const k = Math.min(1, max / Math.max(img.width, img.height));
+      const c = document.createElement('canvas');
+      c.width = Math.round(img.width * k); c.height = Math.round(img.height * k);
+      c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+      c.toBlob(b => (b ? res(b) : rej(new Error('Imagem inválida'))), 'image/jpeg', 0.82);
+      URL.revokeObjectURL(img.src);
+    };
+    img.onerror = () => rej(new Error('Não foi possível ler a imagem'));
+    img.src = URL.createObjectURL(file);
+  });
+}
+A.peSalvar = async (d, el) => {
+  const p = S.pe;
+  if (!p.nome.trim()) { toast('Informe o nome do produto', true); return; }
+  if (p.preco === '' || num(p.preco) < 0) { toast('Informe o preço', true); return; }
+  const grupos = p.grupos.map(g => ({ nome: g.nome.trim(), tipo: g.tipo || 'escolha',
+    opcoes: g.opcoes.filter(o => o.nome.trim()).map(o => ({ nome: o.nome.trim(), extra: g.tipo === 'retirar' ? 0 : r2(num(o.extra)) })) }))
+    .filter(g => g.opcoes.length);
+  if (grupos.some(g => !g.nome)) { toast('Dê um nome para cada grupo de opções', true); return; }
+  const temRP = String(p.reajuste_preco || '').trim() !== '', temRD = !!p.reajuste_em;
+  if (temRP !== temRD) { toast(temRP ? 'Escolha a data do reajuste' : 'Informe o preço novo do reajuste', true); return; }
+  const row = { nome: p.nome.trim(), categoria: (p.categoria || '').trim(), preco: r2(num(p.preco)), emoji: p.emoji || '', imagem_url: p.imagem_url, grupos, ativo: p.ativo, ordem: parseInt(p.ordem) || 0,
+    reajuste_preco: temRP ? r2(num(p.reajuste_preco)) : null, reajuste_em: temRD ? p.reajuste_em : null };
+  el.disabled = true;
+  if (p.id) await db.update('produtos', p.id, row); else await db.insert('produtos', row);
+  await carregar('produtos'); fecharSheet(); render(); toast('Produto salvo');
+};
+A.peExcluir = async () => {
+  if (!confirm(`Excluir o produto "${S.pe.nome}"? Comandas antigas não mudam.`)) return;
+  await db.remove('produtos', S.pe.id); await carregar('produtos'); fecharSheet(); render(); toast('Produto excluído');
+};
+
+// ----- clientes -----
+CAD.clientes = () => `<button class="btn marca bloco" data-a="editCli" style="margin-bottom:12px">${svg('plus', 'p')}Novo cliente</button>
+  <input class="input" placeholder="Buscar cliente" value="${esc(S.buscaCli)}" data-i="buscaCli" style="margin-bottom:12px">
+  <div id="lista-cli">${listaClientes()}</div>`;
+function listaClientes() {
+  const t = S.buscaCli.trim().toLowerCase();
+  const l = S.clientes.filter(c => !t || c.nome.toLowerCase().includes(t) || (c.telefone || '').includes(t));
+  return l.length ? `<div class="lista-c">${l.map(c => `<button class="linha-c" data-a="editCli" data-id="${c.id}"><span class="mini">${svg('user')}</span>
+    <span class="meio"><b>${esc(c.nome)}</b><span>${esc(c.telefone || '')}${c.obs ? ' · ' + esc(c.obs) : ''}</span></span>${svg('chevron', 'p')}</button>`).join('')}</div>`
+    : vazio('user', 'Nenhum cliente');
+}
+I.buscaCli = (d, el) => { S.buscaCli = el.value; $('#lista-cli').innerHTML = listaClientes(); };
+A.editCli = d => {
+  const c = d.id ? S.clientes.find(x => x.id === d.id) : { nome: '', telefone: '', obs: '' };
+  abrirSheet(() => `${cab(c.id ? 'Editar cliente' : 'Novo cliente')}
+    <form data-f="salvarCli" data-id="${c.id || ''}">
+      <label class="campo"><span>Nome</span><input class="input" name="nome" value="${esc(c.nome)}" required autocapitalize="words"></label>
+      <label class="campo"><span>Telefone (opcional)</span><input class="input" name="tel" value="${esc(c.telefone || '')}" inputmode="tel"></label>
+      <label class="campo"><span>Observação (opcional)</span><input class="input" name="obs" value="${esc(c.obs || '')}"></label>
+      <div class="linha-btns">${c.id ? `<button type="button" class="btn perigo" data-a="excluirCli" data-id="${c.id}">Excluir</button>` : ''}
+        <button class="btn marca" type="submit" style="flex:2">Salvar</button></div></form>`);
+};
+F.salvarCli = async f => {
+  const row = { nome: f.nome.value.trim(), telefone: f.tel.value.trim(), obs: f.obs.value.trim() };
+  if (!row.nome) return;
+  if (f.dataset.id) await db.update('clientes', f.dataset.id, row); else await db.insert('clientes', row);
+  await carregar('clientes'); fecharSheet(); render(); toast('Cliente salvo');
+};
+A.excluirCli = async d => {
+  if (!confirm('Excluir este cliente? As comandas dele continuam com o nome.')) return;
+  await db.remove('clientes', d.id); await carregar('clientes'); fecharSheet(); render(); toast('Cliente excluído');
+};
+
+// ----- usuários -----
+const ICONE_PAPEL = { admin: 'shield', caixa: 'wallet', garcom: 'user', cozinha: 'chef' };
+CAD.usuarios = () => `<button class="btn marca bloco" data-a="novoUsu" style="margin-bottom:12px">${svg('plus', 'p')}Novo usuário</button>
+  <div class="lista-c">${S.usuarios.map(u => `<button class="linha-c ${u.ativo && u.papel ? '' : 'inativo'}" data-a="editUsu" data-id="${u.id}">
+    <span class="mini">${svg(ICONE_PAPEL[u.papel] || 'info')}</span>
+    <span class="meio"><b>${esc(u.nome || u.username)}</b><span>@${esc(u.username)} · ${PAPEIS[u.papel] || 'Sem perfil'}${u.ativo ? '' : ' · desativado'}</span></span>${svg('chevron', 'p')}</button>`).join('')}</div>`;
+const selPapel = (v, dis = '') => `<select class="input" name="papel" ${dis}>${Object.entries(PAPEIS).filter(([k]) => k !== 'caixa' || v === 'caixa').map(([k, n]) => `<option value="${k}" ${k === v ? 'selected' : ''}>${n}</option>`).join('')}</select>`;
+A.novoUsu = () => abrirSheet(() => `${cab('Novo usuário')}
+  <form data-f="novoUsu">
+    <label class="campo"><span>Nome</span><input class="input" name="nome" required autocapitalize="words"></label>
+    <label class="campo"><span>Usuário (para entrar)</span><input class="input" name="u" required autocapitalize="none" autocorrect="off" placeholder="ex.: maria"></label>
+    <label class="campo"><span>Senha (mínimo 6)</span><input class="input" name="s" type="text" minlength="6" required autocomplete="off"></label>
+    <label class="campo"><span>Perfil</span>${selPapel('garcom')}</label>
+    <p class="muted pequeno">Administrador: tudo. Caixa: caixa, comandas e cozinha. Garçom: faz pedidos e entrega. Cozinha: só a fila.</p>
+    <button class="btn marca gg bloco" type="submit">Criar usuário</button></form>`);
+F.novoUsu = async f => {
+  const btn = f.querySelector('[type=submit]'); btn.disabled = true;
+  try {
+    await db.criarUsuario({ nome: f.nome.value.trim(), username: f.u.value, senha: f.s.value, papel: f.papel.value });
+    S.usuarios = await db.listUsuarios(); fecharSheet(); render(); toast(`Usuário @${normUser(f.u.value)} criado`);
+  } catch (e) { btn.disabled = false; throw e; }
+};
+A.editUsu = d => {
+  const u = S.usuarios.find(x => x.id === d.id), eu = u.id === S.me.id;
+  abrirSheet(() => `${cab('Editar usuário', '@' + esc(u.username))}
+    <form data-f="editUsu" data-id="${u.id}">
+      <label class="campo"><span>Nome</span><input class="input" name="nome" value="${esc(u.nome)}" required></label>
+      <label class="campo"><span>Perfil</span>${selPapel(u.papel, eu ? 'disabled' : '')}</label>
+      <label class="check"><input type="checkbox" name="ativo" ${u.ativo ? 'checked' : ''} ${eu ? 'disabled' : ''}> Pode entrar no sistema</label>
+      <label class="campo" style="margin-top:8px"><span>Nova senha (deixe vazio para manter)</span><input class="input" name="s" type="text" autocomplete="off" minlength="6"></label>
+      ${eu ? '<p class="muted pequeno">Você não pode mudar o próprio perfil nem se desativar.</p>' : ''}
+      <button class="btn marca gg bloco" type="submit">Salvar</button></form>`);
+};
+F.editUsu = async f => {
+  const id = f.dataset.id, eu = id === S.me.id;
+  const patch = { nome: f.nome.value.trim() };
+  if (!eu) Object.assign(patch, { papel: f.papel.value, ativo: f.ativo.checked });
+  await db.atualizarUsuario(id, patch);
+  if (f.s.value) await db.definirSenha(id, f.s.value);
+  if (eu) S.me.nome = patch.nome;
+  S.usuarios = await db.listUsuarios(); fecharSheet(); render(); toast('Usuário salvo');
+};
+
+// ----- sistema -----
+CAD.sistema = () => `<div class="cartao">
+    <div class="total-linha"><span>Modo</span><b>${{ demo: 'Demonstração', rede: 'Rede interna', nuvem: 'Nuvem (Supabase)' }[db.modo]}</b></div>
+    <div class="total-linha"><span>Produtos</span><b>${S.produtos.length}</b></div>
+    <div class="total-linha"><span>Clientes</span><b>${S.clientes.length}</b></div>
+  </div>
+  <h3 class="subtitulo">Cardápio</h3>
+  <div class="cartao pad">
+    <p class="muted" style="margin-top:0">Cadastra os ${cardapioInicial().length} produtos do cardápio da Deus Proverá, com grupos, fotos e opções. Produto com o mesmo nome não é repetido.</p>
+    <button class="btn suave bloco" data-a="carregarCardapio">Cadastrar o cardápio</button>
+  </div>
+  <h3 class="subtitulo">Antes de começar a vender</h3>
+  <div class="cartao pad">
+    <p class="muted" style="margin-top:0">Apaga os testes: <b>todas as comandas e caixas</b>. Produtos, clientes e usuários continuam.</p>
+    <button class="btn perigo bloco" data-a="limparTestes">${svg('trash', 'p')}Apagar comandas e caixas de teste</button>
+  </div>`;
+A.carregarCardapio = async (d, el) => {
+  const existentes = new Set(S.produtos.map(p => p.nome.toLowerCase()));
+  const novos = cardapioInicial().filter(p => !existentes.has(p.nome.toLowerCase()));
+  if (!novos.length) { toast('O cardápio já está cadastrado'); return; }
+  if (!confirm(`Cadastrar ${novos.length} produtos do cardápio?`)) return;
+  el.disabled = true;
+  for (const p of novos) await db.insert('produtos', p);
+  await carregar('produtos'); render(); toast(`${novos.length} produtos cadastrados`);
+};
+A.limparTestes = async (d, el) => {
+  if (!confirm('Apagar TODAS as comandas e caixas?')) return;
+  if (!confirm('Tem certeza? Isso não pode ser desfeito.')) return;
+  el.disabled = true;
+  await db.removeTudo('pedidos');
+  await db.removeTudo('caixas');
+  S.carrinho = novoCarrinho(); S.sel.clear();
+  await carregar('*'); render(); toast('Comandas e caixas apagadas');
+};
+
+// ============================================================
+//  Início
+// ============================================================
+(async function iniciar() {
+  history.replaceState({ sh: 0 }, '');
+  if (!localStorage.getItem(TEMA_KEY)) {
+    matchMedia('(prefers-color-scheme: dark)').addEventListener?.('change', e => {
+      if (!localStorage.getItem(TEMA_KEY)) { aplicarTema(e.matches ? 'escuro' : 'claro'); render(); }
+    });
+  }
+  try {
+    S.me = await db.sessao();
+    if (S.me) await entrar();
+    else {
+      if (db.modo === 'nuvem') S.semAdmin = !(await db.existeAdmin());
+      render();
+    }
+  } catch (e) {
+    console.error(e);
+    app.innerHTML = `<div class="entrada"><div class="painel-entrada">${vazio('alert', 'Não foi possível iniciar', `<p>${esc(e.message)}</p><button class="btn marca" data-a="recarregar">Tentar de novo</button>`)}</div></div>`;
+  }
+  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+    navigator.serviceWorker.register('sw.js').catch(() => { });
+  }
+})();

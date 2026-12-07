@@ -1,0 +1,131 @@
+// ============================================================
+//  Armazenamento simples em memória (usado no modo demonstração,
+//  dentro do navegador, e no servidor da rede interna, no Node).
+//  D = { profiles, produtos, clientes, caixas, pedidos }
+// ============================================================
+import { cardapio } from './cardapio.js';
+
+export const uid = () =>
+  (globalThis.crypto && crypto.randomUUID ? crypto.randomUUID() :
+    'xxxxxxxx-xxxx-4xxx-yxxx-xxxxxxxxxxxx'.replace(/[xy]/g, c => {
+      const r = Math.random() * 16 | 0; return (c === 'x' ? r : (r & 3 | 8)).toString(16);
+    }));
+
+export const normUser = s => (s || '').trim().toLowerCase()
+  .normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[^a-z0-9._-]/g, '');
+
+export const hojeStr = (d = new Date()) => {
+  const z = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${z(d.getMonth() + 1)}-${z(d.getDate())}`;
+};
+
+const DIAS_RECENTES = 3;
+const clone = x => JSON.parse(JSON.stringify(x));
+const semSenha = u => { const { senha, ...r } = u; return r; };
+
+// Dados de partida: usuários de teste + cardápio
+export function dadosIniciais() {
+  const agora = new Date().toISOString();
+  return {
+    profiles: [
+      { id: uid(), username: 'admin', nome: 'Administrador', papel: 'admin', ativo: true, senha: '123456' },
+      { id: uid(), username: 'caixa', nome: 'Caixa', papel: 'caixa', ativo: true, senha: '123456' },
+      { id: uid(), username: 'garcom', nome: 'Garçom', papel: 'garcom', ativo: true, senha: '123456' },
+      { id: uid(), username: 'cozinha', nome: 'Cozinha', papel: 'cozinha', ativo: true, senha: '123456' },
+    ],
+    produtos: cardapio(uid).map(p => ({ ...p, created_at: agora })),
+    clientes: [], caixas: [], pedidos: [],
+  };
+}
+
+const DEFAULTS = {
+  pedidos: { status: 'novo', itens: [], subtotal: 0, desconto: 0, total: 0, pago: false, pagamentos: [], troco: 0, obs: '', mesa: '', pagamento_grupo: null, tipo: 'local', endereco: '', entrega: null },
+  produtos: { grupos: [], ativo: true, ordem: 0, demo: false, emoji: '🍽️', imagem_url: null, categoria: '', reajuste_preco: null, reajuste_em: null },
+  clientes: { demo: false },
+  caixas: { troco_inicial: 0 },
+};
+const TABELAS = ['produtos', 'clientes', 'caixas', 'pedidos'];
+const tab = t => { if (!TABELAS.includes(t)) throw new Error('Tabela inválida'); return t; };
+
+// salvar(tabela) é chamado depois de cada alteração
+export function criarStore(D, salvar) {
+  function inserirPedido(row) {
+    const r = { ...DEFAULTS.pedidos, id: uid(), criado_em: new Date().toISOString(), ...row };
+    r.dia = hojeStr(new Date(r.criado_em));
+    r.numero = D.pedidos.filter(p => p.dia === r.dia).reduce((m, p) => Math.max(m, p.numero), 0) + 1;
+    D.pedidos.push(r);
+    return r;
+  }
+  return {
+    login(username, senha) {
+      const u = D.profiles.find(p => p.username === normUser(username));
+      if (!u || u.senha !== senha) throw new Error('Usuário ou senha incorretos');
+      if (!u.ativo || !u.papel) throw new Error('Este usuário está desativado');
+      return semSenha(u);
+    },
+    perfil(id) {
+      const u = D.profiles.find(p => p.id === id);
+      return u && u.ativo && u.papel ? semSenha(u) : null;
+    },
+    listUsuarios() { return clone(D.profiles.map(semSenha)); },
+    criarUsuario({ nome, username, senha, papel }) {
+      username = normUser(username);
+      if (!username) throw new Error('Informe o usuário');
+      if ((senha || '').length < 6) throw new Error('A senha precisa ter pelo menos 6 caracteres');
+      if (D.profiles.some(p => p.username === username)) throw new Error('Esse usuário já existe');
+      D.profiles.push({ id: uid(), username, nome, papel, ativo: true, senha });
+      salvar('profiles');
+    },
+    atualizarUsuario(id, patch) {
+      const u = D.profiles.find(p => p.id === id); if (!u) throw new Error('Usuário não encontrado');
+      const { nome, papel, ativo } = patch;
+      Object.assign(u, Object.fromEntries(Object.entries({ nome, papel, ativo }).filter(([, v]) => v !== undefined)));
+      salvar('profiles');
+    },
+    definirSenha(id, senha) {
+      if ((senha || '').length < 6) throw new Error('A senha precisa ter pelo menos 6 caracteres');
+      const u = D.profiles.find(p => p.id === id); if (!u) throw new Error('Usuário não encontrado');
+      u.senha = senha; salvar('profiles');
+    },
+
+    list(t) {
+      tab(t);
+      if (t === 'caixas') return clone([...D.caixas].sort((a, b) => b.aberto_em.localeCompare(a.aberto_em)).slice(0, 30));
+      if (t === 'produtos') return clone([...D.produtos].sort((a, b) => (a.ordem || 0) - (b.ordem || 0) || a.nome.localeCompare(b.nome)));
+      if (t === 'clientes') return clone([...D.clientes].sort((a, b) => a.nome.localeCompare(b.nome)));
+      return clone(D[t]);
+    },
+    pedidosRecentes() {
+      const lim = new Date(Date.now() - DIAS_RECENTES * 864e5).toISOString();
+      return clone(D.pedidos.filter(p => p.criado_em >= lim ||
+        (!p.pago && p.status !== 'cancelado') || ['novo', 'preparo', 'pronto'].includes(p.status))
+        .sort((a, b) => a.criado_em.localeCompare(b.criado_em)));
+    },
+    pedidosPagosPeriodo(ini, fim) { return clone(D.pedidos.filter(p => p.pago && p.pago_em >= ini && p.pago_em < fim)); },
+    pedidosCanceladosPeriodo(ini, fim) {
+      return D.pedidos.filter(p => p.status === 'cancelado' && p.criado_em >= ini && p.criado_em < fim).length;
+    },
+    pedidosDoCaixa(caixaId) { return clone(D.pedidos.filter(p => p.caixa_id === caixaId && p.pago)); },
+    insert(t, row) {
+      tab(t);
+      let r;
+      if (t === 'pedidos') r = inserirPedido(row);
+      else {
+        r = { ...DEFAULTS[t], id: uid(), created_at: new Date().toISOString(), ...row };
+        if (t === 'caixas') r.aberto_em = r.aberto_em || new Date().toISOString();
+        D[t].push(r);
+      }
+      salvar(t); return clone(r);
+    },
+    update(t, id, patch) {
+      const r = D[tab(t)].find(x => x.id === id);
+      if (!r) throw new Error('Registro não encontrado');
+      Object.assign(r, clone(patch)); salvar(t); return clone(r);
+    },
+    remove(t, id) { D[tab(t)] = D[t].filter(x => x.id !== id); salvar(t); },
+    removeOnde(t, filtro) {
+      D[tab(t)] = D[t].filter(x => !Object.entries(filtro).every(([k, v]) => x[k] === v)); salvar(t);
+    },
+    removeTudo(t) { D[tab(t)] = []; salvar(t); },
+  };
+}

@@ -1,0 +1,11 @@
+# Nunca publicar: dados reais, senhas, sessões e fotos enviadas na rede interna
+dados-rede.json
+dados-rede.json.tmp
+uploads/
+*.log
+.env
+.env.*
+node_modules/
+# ferramentas de desenvolvimento (não fazem parte do site)
+.impeccable/
+PRODUCT.md
