@@ -736,3 +736,41 @@ body.mobile-largo .seg-tela .txt { display: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+/* tempo da comanda: 20 min entrando em atraso, 30 atrasado, 1 hora urgente */
+.tempo-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; font-weight: 700; padding: 3px 10px; border-radius: 999px;
+  white-space: nowrap; font-variant-numeric: tabular-nums; background: var(--sup-2); color: var(--tinta-2); }
+.tempo-chip .ico { width: 15px; height: 15px; vertical-align: 0; }
+.tempo-chip.parado { font-weight: 600; }
+.tempo-chip.quase { background: var(--sol-suave); color: var(--tinta); box-shadow: inset 0 0 0 1.5px color-mix(in srgb, var(--sol) 70%, transparent); }
+.tempo-chip.atrasado { background: color-mix(in srgb, #e8590c 16%, var(--sup)); color: #c2410c; }
+.tempo-chip.urgente { background: var(--perigo); color: #fff; animation: pulsa-urg 1.6s ease-in-out infinite; }
+@keyframes pulsa-urg { 50% { box-shadow: 0 0 0 5px color-mix(in srgb, var(--perigo) 25%, transparent); } }
+@media (prefers-reduced-motion: reduce) { .tempo-chip.urgente { animation: none; } }
+:root[data-tema="escuro"] .tempo-chip.atrasado { color: #ff9b5e; }
+:root[data-tema="escuro"] .tempo-chip.urgente { color: #2a0703; }
+.cmd .tempo-chip { font-size: 12px; padding: 2px 8px; }
+.ticket .cab-t .tempo-chip { font-size: 14px; flex: none; }
+.ticket.atr-quase { border-color: color-mix(in srgb, var(--sol) 75%, var(--linha)); box-shadow: 0 0 0 2px color-mix(in srgb, var(--sol) 40%, transparent), var(--sombra-2); }
+.ticket.atr-atrasado { border-color: #e8590c; box-shadow: 0 0 0 2px color-mix(in srgb, #e8590c 35%, transparent), var(--sombra-2); }
+.ticket.atr-urgente { border-color: var(--perigo); box-shadow: 0 0 0 3px color-mix(in srgb, var(--perigo) 45%, transparent), var(--sombra-2); }
+
+/* conferência do caixa */
+.conf { margin-bottom: 14px; }
+.conf h4 { margin: 0 0 4px; font-size: 17px; }
+.conf .pequeno { margin: 0 0 10px; }
+.conf-linha { display: grid; grid-template-columns: 1fr 140px; gap: 6px 12px; align-items: center; padding: 12px 0; border-top: 1px solid var(--linha); }
+.conf-linha .conf-n b { display: block; font-size: 16px; }
+.conf-linha .conf-n small { color: var(--tinta-2); font-size: 13px; }
+.conf-linha .input { text-align: right; font-variant-numeric: tabular-nums; }
+.conf-linha .conf-dif { grid-column: 1 / -1; font-size: 14px; min-height: 0; }
+.conf-linha .conf-dif:empty { display: none; }
+.conf-linha .cont-box { grid-column: 1 / -1; margin: 0; }
+.conf-dif b, .conf-tab b { display: inline-flex; align-items: center; gap: 4px; font-size: 13px; }
+b.ok { color: var(--verde); } b.sobra { color: var(--azul); } b.falta { color: var(--perigo); }
+.conf-tab th { text-align: left; font-size: 13px; color: var(--tinta-2); font-weight: 600; padding-bottom: 6px; }
+.conf-tab th.n { text-align: right; }
+.sit-conf { font-weight: 600; }
+.sit-conf.falta-conferir { color: var(--ambar); }
+.sit-conf.com-diferença { color: var(--perigo); }
+.sit-conf.conferido { color: var(--verde); }

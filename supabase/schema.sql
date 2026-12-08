@@ -253,6 +253,24 @@ create policy produtos_img_del on storage.objects for delete to authenticated
   using (bucket_id = 'produtos' and public.meu_papel() in ('admin','caixa'));
 
 -- ---------------------------------------------------------------------
+--  Versão da comanda: vários garçons mexendo ao mesmo tempo não apagam
+--  o item um do outro (o app só grava se a versão for a mesma que leu)
+-- ---------------------------------------------------------------------
+alter table public.pedidos add column if not exists versao int not null default 0;
+create or replace function public.pedido_versao()
+returns trigger language plpgsql as $$
+begin
+  new.versao := coalesce(old.versao, 0) + 1;
+  return new;
+end $$;
+drop trigger if exists pedidos_versao on public.pedidos;
+create trigger pedidos_versao before update on public.pedidos
+  for each row execute function public.pedido_versao();
+
+-- conferência do caixa (dinheiro, Pix, crédito, débito), feita ao fechar ou depois
+alter table public.caixas add column if not exists conferencia jsonb;
+
+-- ---------------------------------------------------------------------
 --  Favoritos: itens já montados (produto + opções), um toque e lança
 -- ---------------------------------------------------------------------
 create table if not exists public.favoritos (

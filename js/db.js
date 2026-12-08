@@ -69,7 +69,7 @@ function criarRede() {
     return j.r;
   }
   const metodos = ['listUsuarios', 'criarUsuario', 'atualizarUsuario', 'definirSenha', 'list', 'pedidosRecentes',
-    'pedidosPagosPeriodo', 'pedidosCanceladosPeriodo', 'pedidosDoCaixa', 'insert', 'update', 'remove', 'removeOnde', 'removeTudo'];
+    'pedidosPagosPeriodo', 'pedidosCanceladosPeriodo', 'pedidosDoCaixa', 'insert', 'update', 'remove', 'removeOnde', 'removeTudo', 'pedido'];
   const o = Object.fromEntries(metodos.map(m => [m, (...a) => chamar(m, ...a)]));
   let es = null;
   function escutar() {
@@ -201,7 +201,16 @@ async function criarNuvem() {
       return ok(await sb.from('pedidos').select('*').eq('caixa_id', caixaId).eq('pago', true));
     },
     async insert(tabela, row) { return ok(await sb.from(tabela).insert(row).select().single()); },
-    async update(tabela, id, patch) { return ok(await sb.from(tabela).update(patch).eq('id', id).select().single()); },
+    async update(tabela, id, patch, cond) {
+      const q = sb.from(tabela).update(patch).eq('id', id);
+      if (cond && cond.versao != null) {
+        const r = ok(await q.eq('versao', cond.versao).select());
+        if (!r.length) throw new Error('CONFLITO');
+        return r[0];
+      }
+      return ok(await q.select().single());
+    },
+    async pedido(id) { return ok(await sb.from('pedidos').select('*').eq('id', id).maybeSingle()); },
     async remove(tabela, id) { ok(await sb.from(tabela).delete().eq('id', id)); },
     async removeOnde(tabela, filtro) { ok(await sb.from(tabela).delete().match(filtro)); },
     async removeTudo(tabela) { ok(await sb.from(tabela).delete().not('id', 'is', null)); },

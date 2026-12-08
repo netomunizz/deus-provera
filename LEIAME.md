@@ -97,7 +97,7 @@ Para começar do zero, desligue o servidor e apague o arquivo `dados-rede.json`.
 4. **Garçom:** em **Comandas**, toca em **Entregue** quando levar à mesa.
 5. **Caixa:** na tela **Caixa** vê todas as comandas abertas com os itens. Pode pôr mais itens (**+ Item**) ou tocar em **Receber**. Para juntar várias comandas (a mesa toda, por exemplo), toca no **círculo** de cada uma e depois em **Receber juntas**. Escolhe a forma de pagamento; em dinheiro, os botões de nota já mostram o troco.
 6. Quem paga no balcão na hora: o caixa usa **Enviar e receber agora** no fim do pedido.
-7. No fim do dia, o caixa toca em **Fechar**. Pode escrever o valor da gaveta direto ou abrir **Contar notas e moedas** e só pôr quantas tem de cada nota e moeda: o sistema soma e mostra se sobrou ou faltou. O botão de **calculadora** ao lado do Fechar faz essa contagem a qualquer hora.
+7. No fim do dia, o caixa toca em **Fechar** e faz a **conferência** (veja abaixo). Para o dinheiro, pode escrever o valor da gaveta direto ou abrir **Contar notas e moedas** e só pôr quantas tem de cada nota e moeda: o sistema soma e mostra se sobrou ou faltou. O botão de **calculadora** ao lado do Fechar faz essa contagem a qualquer hora.
 8. **Reajuste de preço:** em Cadastros, depois Produtos, cada produto pode ter um *preço novo* e uma *data*. No dia marcado o preço muda sozinho em todos os aparelhos. O quadro **Reajuste agendado**, no alto da lista, mostra o que vai mudar e tem **Aplicar agora** (para adiantar) e **Desmarcar**. Já está agendado o reajuste do acarajé para 01/01/2027.
 
 O botão de **sol/lua** no topo troca entre modo claro e escuro.
@@ -149,3 +149,25 @@ A escolha fica guardada naquele computador. No celular o botão não aparece: l�
 - Para criar: em **Montar item**, escolha as opções e toque em **Salvar como favorito** (Administrador e Caixa). Ou vá em **Cadastros > Favoritos > Novo favorito**.
 - Em **Cadastros > Favoritos** dá para mudar a ordem (setas) e apagar.
 - Na nuvem (Supabase), rode de novo o `supabase/schema.sql` se a tabela `favoritos` ainda não existir.
+
+## Tempo de espera das comandas
+
+- Cada comanda mostra há quanto tempo está esperando. Com **20 minutos** aparece **Entrando em atraso** (amarelo), com **30 minutos** **Atrasado** (laranja) e com **1 hora** **Urgente** (vermelho, piscando de leve).
+- O tempo só conta com o **caixa aberto**. Comanda lançada antes de abrir o caixa mostra *Conta quando abrir o caixa* e começa a contar na hora em que o caixa abre.
+- Na cozinha, o pedido pronto mostra quanto tempo levou.
+
+## Aviso de comanda nova no caixa
+
+- Quando um garçom lança uma comanda pelo celular, o caixa ouve um **plim** e aparece o aviso *Nova comanda*.
+- O navegador só libera o som depois do **primeiro toque** na tela. Por isso, ao abrir o sistema no caixa, toque em qualquer lugar uma vez.
+
+## Conferência do caixa
+
+- Ao **Fechar** o caixa, o sistema mostra quanto deveria ter em **dinheiro na gaveta**, **Pix**, **Crédito** e **Débito**. Ponha quanto conferiu de cada um e ele diz se **Confere**, se está **Sobrando** ou **Faltando**.
+- Não deu tempo? Deixe em branco e confira depois: em **Caixas anteriores**, abra o caixa e toque em **Conferir agora** (ou **Refazer conferência**). A lista mostra *falta conferir*, *conferido* ou *com diferença*.
+- Ao abrir ou fechar o caixa, comandas **já pagas** que ainda estavam na cozinha saem da fila sozinhas.
+
+## Vários garçons ao mesmo tempo
+
+- Testado com 4 garçons, caixa e cozinha mexendo juntos (até na mesma comanda): nenhum item se perde e nenhum número de comanda se repete. Se duas pessoas salvam a mesma comanda no mesmo instante, o sistema refaz sozinho a de quem chegou depois.
+- Na nuvem (Supabase), rode de novo o `supabase/schema.sql` para criar a coluna `versao` e a `conferencia` (já foi feito no projeto atual).

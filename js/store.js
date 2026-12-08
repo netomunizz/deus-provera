@@ -53,7 +53,7 @@ export function favoritosIniciais(produtos) {
 }
 
 const DEFAULTS = {
-  pedidos: { status: 'novo', itens: [], subtotal: 0, desconto: 0, total: 0, pago: false, pagamentos: [], troco: 0, obs: '', mesa: '', pagamento_grupo: null, tipo: 'local', endereco: '', entrega: null },
+  pedidos: { status: 'novo', versao: 0, itens: [], subtotal: 0, desconto: 0, total: 0, pago: false, pagamentos: [], troco: 0, obs: '', mesa: '', pagamento_grupo: null, tipo: 'local', endereco: '', entrega: null },
   produtos: { grupos: [], ativo: true, ordem: 0, demo: false, emoji: '🍽️', imagem_url: null, categoria: '', reajuste_preco: null, reajuste_em: null },
   clientes: { demo: false },
   caixas: { troco_inicial: 0 },
@@ -134,11 +134,17 @@ export function criarStore(D, salvar) {
       }
       salvar(t); return clone(r);
     },
-    update(t, id, patch) {
+    // cond.versao: só grava se ninguém mexeu nesse meio tempo (vários garçons na mesma comanda)
+    update(t, id, patch, cond) {
       const r = D[tab(t)].find(x => x.id === id);
       if (!r) throw new Error('Registro não encontrado');
-      Object.assign(r, clone(patch)); salvar(t); return clone(r);
+      if (cond && cond.versao != null && (r.versao || 0) !== cond.versao) throw new Error('CONFLITO');
+      const p = clone(patch); delete p.versao;
+      Object.assign(r, p);
+      if (t === 'pedidos') r.versao = (r.versao || 0) + 1;
+      salvar(t); return clone(r);
     },
+    pedido(id) { const r = D.pedidos.find(x => x.id === id); return r ? clone(r) : null; },
     remove(t, id) { D[tab(t)] = D[t].filter(x => x.id !== id); salvar(t); },
     removeOnde(t, filtro) {
       D[tab(t)] = D[t].filter(x => !Object.entries(filtro).every(([k, v]) => x[k] === v)); salvar(t);

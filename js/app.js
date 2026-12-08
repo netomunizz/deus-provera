@@ -152,15 +152,20 @@ function pintarSheet(s) {
 const topoSheet = () => S.sheets[S.sheets.length - 1];
 function repintarTopo() { const s = topoSheet(); s && pintarSheet(s); }
 function repintarDinamicas() { S.sheets.forEach(s => s.dinamica && pintarSheet(s)); }
-function fecharSheet() { if (S.sheets.length) history.back(); }
+// 'voltando' conta os history.back() ainda pendentes: dois toques rápidos no X
+// não podem voltar além da primeira tela (isso tiraria a pessoa do sistema)
+let voltando = 0;
+function fecharSheet() { if (S.sheets.length - voltando > 0) { voltando++; history.back(); } }
 function fecharTodas() {
   return new Promise(res => {
-    if (!S.sheets.length) return res();
-    aoFecharTudo = res; history.go(-S.sheets.length);
+    const n = S.sheets.length - voltando;
+    if (n <= 0) return S.sheets.length ? (aoFecharTudo = res) : res();
+    aoFecharTudo = res; voltando += n; history.go(-n);
   });
 }
 window.addEventListener('popstate', () => {
   const alvo = (history.state && history.state.sh) || 0;
+  voltando = 0;
   while (S.sheets.length > alvo) S.sheets.pop().el.remove();
   if (!S.sheets.length) {
     document.body.style.overflow = ''; document.body.classList.remove('com-sheet');
@@ -229,16 +234,40 @@ function bip() {
     navigator.vibrate && navigator.vibrate([150, 80, 150]);
   } catch { }
 }
+// som de comanda nova no caixa: "plim-plom", diferente do bip da cozinha
+function plim() {
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    if (audioCtx.state === 'suspended') audioCtx.resume();
+    [[0, 1318.5], [0.16, 1760], [0.32, 2093]].forEach(([t, f]) => {
+      const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t0 = audioCtx.currentTime + t;
+      o.type = 'triangle'; o.frequency.value = f; o.connect(g); g.connect(audioCtx.destination);
+      g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.35, t0 + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + 0.55);
+      o.start(t0); o.stop(t0 + 0.6);
+    });
+  } catch { }
+}
+// o navegador só deixa tocar som depois de um toque na tela: libera no primeiro toque
+document.addEventListener('pointerdown', () => {
+  try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch { }
+}, { passive: true });
 function avisarNovos(lista) {
   const ids = new Set(lista.filter(p => p.status === 'novo').map(p => p.id + ':' + (p.itens || []).length));
-  if (S.conhecidos && (S.me.papel === 'cozinha' || S.view === 'cozinha')) {
+  const eu = S.me.nome || S.me.username;
+  const novas = S.cmdConhecidas ? lista.filter(p => !S.cmdConhecidas.has(p.id) && p.status !== 'cancelado' && !p.pago && p.criado_por !== eu) : [];
+  if (novas.length && tem('admin', 'caixa')) {
+    plim();
+    toast(novas.length > 1 ? `${novas.length} comandas novas chegaram` : `Nova comanda: ${tituloTxt(novas[0])}`);
+  } else if (S.conhecidos && (S.me.papel === 'cozinha' || S.view === 'cozinha')) {
     if ([...ids].some(k => !S.conhecidos.has(k))) bip();
   }
   S.conhecidos = ids;
+  S.cmdConhecidas = new Set(lista.map(p => p.id));
 }
 setInterval(() => {
   if (S.me && ['cozinha', 'pedidos', 'caixa'].includes(S.view) && !digitandoNoMain() && !S.sheets.length) render();
-}, 30000);
+}, 20000);
 
 // ============================================================
 //  Render principal
@@ -281,7 +310,7 @@ A.aba = d => {
 };
 A.sair = async () => {
   if (!confirm('Sair do sistema?')) return;
-  await db.logout(); S.me = null; S.carrinho = novoCarrinho(); S.conhecidos = null; S.sel.clear(); render();
+  await db.logout(); S.me = null; S.carrinho = novoCarrinho(); S.conhecidos = null; S.cmdConhecidas = null; S.sel.clear(); render();
 };
 
 // ============================================================
@@ -395,6 +424,24 @@ const fotoProd = p => p.imagem_url
   ? `<img src="${esc(p.imagem_url)}" alt="" loading="lazy">`
   : `<span class="ph">${svg(iconeCat(p.categoria))}</span>`;
 const estado = p => `<span class="estado ${STATUS[p.status][1]}">${STATUS[p.status][0]}</span>`;
+// tempo desde que a comanda foi lançada, até ficar pronta: 20 min entrando em atraso, 30 atrasado, 1 hora urgente
+const NIVEIS = [[60, 'urgente', 'Urgente'], [30, 'atrasado', 'Atrasado'], [20, 'quase', 'Entrando em atraso']];
+const esperando = p => ['novo', 'preparo'].includes(p.status);
+// comanda lançada antes de abrir o caixa só começa a contar quando o caixa abre; caixa fechado não conta
+function inicioTempo(p) {
+  const cx = caixaAberto(); if (!cx) return null;
+  return p.criado_em > cx.aberto_em ? p.criado_em : cx.aberto_em;
+}
+const minutosEspera = p => { const i = inicioTempo(p); return i == null ? null : minutos(i); };
+const nivelAtraso = p => { const m = esperando(p) ? minutosEspera(p) : null; return m == null ? null : NIVEIS.find(([l]) => m >= l) || null; };
+const tempoTxt = m => m < 60 ? `${m} min` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, '0')}`;
+function seloTempo(p) {
+  if (!esperando(p)) return '';
+  const m = minutosEspera(p);
+  if (m == null) return `<span class="tempo-chip parado">${svg('clock', 'p')}Conta quando abrir o caixa</span>`;
+  const n = nivelAtraso(p);
+  return `<span class="tempo-chip ${n ? n[1] : ''}">${svg('clock', 'p')}${tempoTxt(m)}${n ? ` · ${n[2]}` : ''}</span>`;
+}
 const opsTxt = it => (it.opcoes || []).map(o => esc(o.nome)).join(' · ');
 const qtdItens = p => { const n = p.itens.reduce((s, i) => s + i.qtd, 0); return plural(n, 'item', 'itens'); };
 const vazio = (ic, t, sub = '') => `<div class="vazio">${svg(ic)}<b>${t}</b>${sub}</div>`;
@@ -420,7 +467,7 @@ function linhaComanda(p, { juntar = false } = {}) {
     <span class="selo ${ehDelivery(p) ? 'delivery' : ''}">${selo}</span>
     <span class="meio"><b>${titulo(p)}</b>
       <span class="l">${subtitulo(p)}</span>
-      <span class="l">${estado(p)}${chipDelivery(p)}${p.pago ? '<span class="estado e-pago">Pago</span>' : ''}${entregues && entregues < total ? `<span class="muted">${entregues} de ${total} entregues</span>` : ''}</span></span>
+      <span class="l">${estado(p)}${seloTempo(p)}${chipDelivery(p)}${p.pago ? '<span class="estado e-pago">Pago</span>' : ''}${entregues && entregues < total ? `<span class="muted">${entregues} de ${total} entregues</span>` : ''}</span></span>
     <span class="fim"><b>${brl(p.pago ? p.total : p.subtotal)}</b><small>${qtdItens(p)}</small></span>
   </button>`;
 }
@@ -580,11 +627,11 @@ async function addItem(alvo, item) {
     toast(`${item.nome} adicionado`);
     render(); repintarDinamicas();
   } else {
-    await alterarItens(alvo, itens => {
-      const p = pedido(alvo), iniciou = p.status !== 'novo';
-      item.novo = iniciou;
-      const ex = !iniciou && itens.find(i => mesmoItem(i, item));
-      if (ex) ex.qtd += item.qtd; else itens.push(item);
+    await alterarItens(alvo, (itens, p) => {
+      const iniciou = p.status !== 'novo';
+      const it = { ...item, novo: iniciou };
+      const ex = !iniciou && itens.find(i => mesmoItem(i, it));
+      if (ex) ex.qtd += it.qtd; else itens.push(it);
     }, true);
     toast(`${item.nome} adicionado · total ${brl(pedido(alvo).subtotal)}`);
   }
@@ -729,9 +776,14 @@ A.itemQtd = async d => {
   } else {
     const p = pedido(d.alvo); const it = p.itens[ix];
     if (it.qtd + delta < 1) return removerItem(p, ix);
-    await alterarItens(d.alvo, itens => {
-      itens[ix].qtd += delta;
-      if (delta > 0 && p.status !== 'novo') itens[ix].novo = true;
+    const chave = JSON.stringify([it.produto_id, it.nome, it.opcoes, it.obs]);
+    await alterarItens(d.alvo, (itens, atual) => {
+      // acha o mesmo item na versão mais nova (outro garçom pode ter mexido na lista)
+      const k = itens[ix] && JSON.stringify([itens[ix].produto_id, itens[ix].nome, itens[ix].opcoes, itens[ix].obs]) === chave ? ix
+        : itens.findIndex(i => JSON.stringify([i.produto_id, i.nome, i.opcoes, i.obs]) === chave);
+      if (k < 0 || itens[k].qtd + delta < 1) return;
+      itens[k].qtd += delta;
+      if (delta > 0 && atual.status !== 'novo') itens[k].novo = true;
     }, delta > 0);
   }
 };
@@ -741,7 +793,11 @@ async function removerItem(p, ix) {
     if (confirm('Era o último item. Cancelar a comanda inteira?')) await cancelarPedido(p, false);
     return;
   }
-  await alterarItens(p.id, itens => itens.splice(ix, 1));
+  const chave = JSON.stringify([p.itens[ix].produto_id, p.itens[ix].nome, p.itens[ix].opcoes, p.itens[ix].obs]);
+  await alterarItens(p.id, itens => {
+    const k = itens.findIndex(i => JSON.stringify([i.produto_id, i.nome, i.opcoes, i.obs]) === chave);
+    if (k >= 0) itens.splice(k, 1);
+  });
 }
 A.enviarPedido = async (d, el) => {
   const c = S.carrinho;
@@ -760,20 +816,35 @@ A.enviarPedido = async (d, el) => {
 };
 
 // ---------- alterações em pedidos ----------
-async function salvarPedido(id, patch) {
-  const novo = await db.update('pedidos', id, patch);
+async function salvarPedido(id, patch, cond) {
+  const novo = await db.update('pedidos', id, patch, cond);
   [S.pedidos, S.pedidosCaixa].forEach(l => { const i = l.findIndex(p => p.id === id); if (i >= 0) l[i] = novo; });
   if (!S.pedidos.some(p => p.id === id)) S.pedidos.push(novo);
   atualizarTela();
   return novo;
 }
+// Vários garçons podem mexer na mesma comanda ao mesmo tempo. Cada gravação confere a versão:
+// se outra pessoa salvou antes, busca a comanda de novo e refaz a mudança em cima da versão nova.
+async function mudarPedido(id, fazer) {
+  for (let tentativa = 0; tentativa < 5; tentativa++) {
+    const p = tentativa ? await db.pedido(id) : pedido(id);
+    if (!p) throw new Error('Comanda não encontrada');
+    const patch = fazer(p);
+    if (!patch) return p;
+    try { return await salvarPedido(id, patch, { versao: p.versao || 0 }); }
+    catch (e) { if (e.message !== 'CONFLITO') throw e; }
+  }
+  await carregar('pedidos'); atualizarTela();
+  throw new Error('Outra pessoa estava mexendo nessa comanda. Confira e tente de novo.');
+}
 async function alterarItens(id, fn, adicionou = false) {
-  const p = pedido(id);
-  if (!emAberto(p)) throw new Error(p.pago ? 'Comanda já paga. Cancele o recebimento antes de mexer.' : 'Comanda cancelada');
-  const itens = clone(p.itens); fn(itens);
-  const patch = { itens, subtotal: soma(itens), total: soma(itens) };
-  if (adicionou && ['pronto', 'entregue'].includes(p.status)) Object.assign(patch, { status: 'novo', entregue_em: null, entregue_por: null, pronto_em: null });
-  await salvarPedido(id, patch);
+  return mudarPedido(id, p => {
+    if (!emAberto(p)) throw new Error(p.pago ? 'Comanda já paga. Cancele o recebimento antes de mexer.' : 'Comanda cancelada');
+    const itens = clone(p.itens); fn(itens, p);
+    const patch = { itens, subtotal: soma(itens), total: soma(itens) };
+    if (adicionou && ['pronto', 'entregue'].includes(p.status)) Object.assign(patch, { status: 'novo', entregue_em: null, entregue_por: null, pronto_em: null });
+    return patch;
+  });
 }
 async function cancelarPedido(p, perguntar = true) {
   if (p.pago) { toast('Comanda paga. Cancele o recebimento primeiro.', true); return; }
@@ -793,23 +864,31 @@ function statusPelosItens(p, itens) {
   return {};
 }
 A.entregar = async d => {
-  const p = pedido(d.id);
-  const itens = p.itens.map(i => ({ ...i, entregue: true, novo: false }));
-  await salvarPedido(p.id, { itens, status: 'entregue', entregue_em: agoraISO(), entregue_por: S.me.nome });
+  const p = await mudarPedido(d.id, x => ({ itens: x.itens.map(i => ({ ...i, entregue: true, novo: false })), status: 'entregue', entregue_em: agoraISO(), entregue_por: S.me.nome }));
   toast(`${tituloTxt(p)}: tudo entregue`);
 };
 A.itemEntregue = async d => {
-  const p = pedido(d.alvo); if (!p || p.status === 'cancelado') return;
-  const itens = clone(p.itens); const it = itens[+d.ix];
-  it.entregue = !it.entregue; if (it.entregue) it.novo = false;
-  await salvarPedido(p.id, { itens, ...statusPelosItens(p, itens) });
+  const p0 = pedido(d.alvo); if (!p0 || p0.status === 'cancelado') return;
+  const alvo = p0.itens[+d.ix]; if (!alvo) return;
+  const quero = !alvo.entregue, chave = JSON.stringify([alvo.produto_id, alvo.nome, alvo.opcoes, alvo.obs]);
+  await mudarPedido(p0.id, p => {
+    if (p.status === 'cancelado') return null;
+    const itens = clone(p.itens);
+    const it = itens[+d.ix] && JSON.stringify([itens[+d.ix].produto_id, itens[+d.ix].nome, itens[+d.ix].opcoes, itens[+d.ix].obs]) === chave ? itens[+d.ix]
+      : itens.find(i => JSON.stringify([i.produto_id, i.nome, i.opcoes, i.obs]) === chave);
+    if (!it) return null;
+    it.entregue = quero; if (quero) it.novo = false;
+    return { itens, ...statusPelosItens(p, itens) };
+  });
 };
 A.etapa = async d => {
-  const p = pedido(d.id), patch = { entrega: d.e };
-  if (d.e === 'saiu') patch.saiu_em = agoraISO();
-  if (d.e === 'concluida') Object.assign(patch, { concluido_em: agoraISO(), itens: p.itens.map(i => ({ ...i, entregue: true, novo: false })), status: 'entregue', entregue_em: agoraISO(), entregue_por: S.me.nome });
-  if (d.e !== 'concluida' && p.entrega === 'concluida') Object.assign(patch, { concluido_em: null, ...statusPelosItens(p, p.itens.map(i => ({ ...i, entregue: false }))), itens: p.itens.map(i => ({ ...i, entregue: false })) });
-  await salvarPedido(p.id, patch);
+  const p = await mudarPedido(d.id, p => {
+    const patch = { entrega: d.e };
+    if (d.e === 'saiu') patch.saiu_em = agoraISO();
+    if (d.e === 'concluida') Object.assign(patch, { concluido_em: agoraISO(), itens: p.itens.map(i => ({ ...i, entregue: true, novo: false })), status: 'entregue', entregue_em: agoraISO(), entregue_por: S.me.nome });
+    if (d.e !== 'concluida' && p.entrega === 'concluida') Object.assign(patch, { concluido_em: null, ...statusPelosItens(p, p.itens.map(i => ({ ...i, entregue: false }))), itens: p.itens.map(i => ({ ...i, entregue: false })) });
+    return patch;
+  });
   toast(`${tituloTxt(p)}: ${ENTREGA[d.e]}`);
 };
 A.restaurar = async d => {
@@ -970,11 +1049,11 @@ VIEWS.cozinha = () => {
   const fila = S.pedidos.filter(p => ['novo', 'preparo'].includes(p.status));
   const prontos = S.pedidos.filter(p => p.status === 'pronto');
   const ticket = p => {
-    const m = minutos(p.criado_em);
-    return `<article class="ticket st-${p.status}">
+    const n = nivelAtraso(p);
+    return `<article class="ticket st-${p.status} ${n ? 'atr-' + n[1] : ''}">
       <div class="cab-t"><span class="numero">#${p.numero}</span>
         <div class="ident"><b>${titulo(p)}${ehDelivery(p) ? ' · Delivery' : ''}</b><span>${p.mesa && p.cliente_nome ? esc(p.cliente_nome) + ' · ' : ''}${hora(p.criado_em)} · ${STATUS[p.status][0]}</span></div>
-        <span class="tempo ${m >= 20 && p.status !== 'pronto' ? 'atrasado' : ''}">${svg('clock', 'p')}${m} min</span></div>
+        ${p.status === 'pronto' ? `<span class="tempo">${svg('clock', 'p')}${tempoTxt(Math.max(0, Math.floor((new Date(p.pronto_em || p.criado_em) - new Date(p.criado_em)) / 60000)))}</span>` : seloTempo(p)}</div>
       <ul>${p.itens.map(it => `<li class="${it.entregue ? 'feito' : ''}"><span class="q">${it.qtd}×</span><span>${esc(it.nome)}${it.novo ? '<span class="novo-tag">novo</span>' : ''}${it.entregue ? '<span class="novo-tag ok">entregue</span>' : ''}
         ${(it.opcoes || []).map(o => `<span class="op ${/^sem /i.test(o.nome) ? 'tira' : ''}">${esc(o.nome)}</span>`).join('')}
         ${it.obs ? `<span class="op">Obs.: ${esc(it.obs)}</span>` : ''}</span></li>`).join('')}</ul>
@@ -991,8 +1070,7 @@ VIEWS.cozinha = () => {
 };
 A.iniciar = async d => { await salvarPedido(d.id, { status: 'preparo' }); };
 A.pronto = async d => {
-  const p = pedido(d.id);
-  await salvarPedido(d.id, { status: 'pronto', pronto_em: agoraISO(), itens: p.itens.map(i => ({ ...i, novo: false })) });
+  const p = await mudarPedido(d.id, x => ({ status: 'pronto', pronto_em: agoraISO(), itens: x.itens.map(i => ({ ...i, novo: false })) }));
   toast(`#${p.numero} pronto`);
 };
 
@@ -1047,10 +1125,10 @@ VIEWS.caixa = () => {
       <div class="cmds">${excluidas.map(p => linhaComanda(p)).join('')}</div>` : ''}
     ${anteriores.length ? `<h3 class="subtitulo">Caixas anteriores</h3>
       <div class="lista-c">${anteriores.map(c => {
-        const dif = c.dinheiro_contado != null && c.resumo ? r2(c.dinheiro_contado - c.resumo.esperado_dinheiro) : null;
+        const sit = situacaoConf(c);
         return `<button class="linha-c" data-a="verCaixa" data-id="${c.id}">
           <span class="meio"><b>${dataHora(c.aberto_em)} até ${hora(c.fechado_em)}</b>
-          <span>${esc(c.fechado_por || '')} · ${plural(c.resumo?.vendas ?? 0, 'venda', 'vendas')}${dif ? ` · <span style="color:var(--perigo)">diferença ${brl(dif)}</span>` : ''}</span></span>
+          <span>${esc(c.fechado_por || '')} · ${plural(c.resumo?.vendas ?? 0, 'venda', 'vendas')} · <span class="sit-conf ${sit.replace(/ /g, '-')}">${sit}</span></span></span>
           <span class="fim">${brl(c.resumo?.total || 0)}</span>${svg('chevron', 'p')}</button>`;
       }).join('')}</div>` : ''}`;
 };
@@ -1122,21 +1200,29 @@ F.abrirCaixa = async f => {
   if (caixaAberto()) { fecharSheet(); toast('Outro aparelho já abriu o caixa', true); render(); return; }
   await db.insert('caixas', { aberto_em: agoraISO(), aberto_por: S.me.nome, troco_inicial: r2(num(f.troco.value)) });
   await carregar('caixas'); fecharSheet(); render(); repintarDinamicas(); toast('Caixa aberto');
+  await tirarPagasDaCozinha();
+}
+// comanda já paga de um caixa fechado não fica presa na fila da cozinha
+const pagasNaCozinha = () => S.pedidos.filter(p => p.pago && naCozinha(p));
+async function tirarPagasDaCozinha() {
+  for (const p of pagasNaCozinha()) {
+    await mudarPedido(p.id, x => x.pago && naCozinha(x)
+      ? { itens: x.itens.map(i => ({ ...i, entregue: true, novo: false })), status: 'entregue', entregue_em: agoraISO(), entregue_por: S.me.nome }
+      : null).catch(() => { });
+  }
 };
 A.fecharCaixa = async () => {
   const cx = caixaAberto();
   const peds = await db.pedidosDoCaixa(cx.id);
   const r = resumoCaixa(peds, cx.troco_inicial);
-  const abertas = S.pedidos.filter(emAberto).length;
+  const abertas = S.pedidos.filter(emAberto).length, presas = pagasNaCozinha().length;
   S.fc = { cx, r }; S.cont = {};
   abrirSheet(() => `${cab('Fechar caixa', `Aberto em ${dataHora(cx.aberto_em)} por ${esc(cx.aberto_por || '')}`)}
     ${tabelaResumo(r)}
     ${abertas ? `<div class="obs" style="margin-top:12px">${svg('alert', 'p')}${plural(abertas, 'comanda continua aberta', 'comandas continuam abertas')} para o próximo caixa.</div>` : ''}
+    ${presas ? `<div class="obs" style="margin-top:12px">${svg('alert', 'p')}${plural(presas, 'comanda paga ainda está', 'comandas pagas ainda estão')} na cozinha. Ao fechar, ${presas > 1 ? 'elas saem' : 'ela sai'} da fila.</div>` : ''}
     <form data-f="fecharCaixa" style="margin-top:16px">
-      <label class="campo"><span>Quanto dinheiro tem na gaveta?</span>
-        <input class="input" id="fc-contado" name="contado" inputmode="decimal" placeholder="${fmtNum(r.esperado_dinheiro)}" data-i="fcContado"></label>
-      <details class="cont-box"><summary>${svg('calc', 'p')}Contar notas e moedas<small>põe quantas tem de cada uma</small></summary>${contador('fc')}</details>
-      <div id="fc-dif" class="resumo-pag ok" style="display:none;margin:-4px 0 14px"></div>
+      ${blocoConferencia(r)}
       <label class="campo"><span>Observação (opcional)</span><input class="input" name="obs"></label>
       <button class="btn marca gg bloco" type="submit">${svg('lock')}Fechar caixa</button></form>`);
 };
@@ -1161,7 +1247,7 @@ I.cont = (d, el) => {
   if (q) S.cont[d.v] = q; else delete S.cont[d.v];
   const sub = document.getElementById(`cs-${d.alvo}-${d.v.replace('.', '_')}`); if (sub) sub.textContent = q ? brl(+d.v * q) : '';
   const t = totalCont(), tot = document.getElementById('ct-' + d.alvo); if (tot) tot.textContent = brl(t);
-  if (d.alvo === 'fc') { const inp = document.getElementById('fc-contado'); if (inp) { inp.value = t ? fmtNum(t) : ''; I.fcContado({}, inp); } }
+  if (d.alvo === 'fc') { const inp = document.getElementById('cf-dinheiro'); if (inp) { inp.value = t ? fmtNum(t) : ''; I.conf(inp.dataset, inp); } }
 };
 A.contarDinheiro = () => {
   S.cont = {};
@@ -1184,33 +1270,89 @@ function tabelaResumo(r) {
     <tr><td class="forte">Dinheiro que deve ter na gaveta</td><td class="n forte">${brl(r.esperado_dinheiro)}</td></tr>
   </table></div>`;
 }
-I.fcContado = (d, el) => {
-  const box = $('#fc-dif'); if (!el.value.trim()) { box.style.display = 'none'; return; }
-  const dif = r2(num(el.value) - S.fc.r.esperado_dinheiro);
-  box.style.display = 'block';
-  box.className = 'resumo-pag ' + (dif === 0 ? 'ok' : 'erro');
-  box.textContent = dif === 0 ? 'Caixa confere' : dif > 0 ? `Sobrando ${brl(dif)}` : `Faltando ${brl(-dif)}`;
+// ---------- conferência do caixa: na hora de fechar ou depois ----------
+const CONF = [['dinheiro', 'Dinheiro na gaveta', 'já com o troco inicial'], ['pix', 'Pix', 'o que caiu na conta'],
+  ['credito', 'Crédito', 'relatório da maquininha'], ['debito', 'Débito', 'relatório da maquininha']];
+const esperadoConf = (r, k) => k === 'dinheiro' ? r.esperado_dinheiro : r2(r.formas?.[k] || 0);
+function difConf(v, e) {
+  if (v == null) return '';
+  const d = r2(v - e);
+  return d === 0 ? `<b class="ok">${svg('check', 'p')}Confere</b>` : d > 0 ? `<b class="sobra">Sobrando ${brl(d)}</b>` : `<b class="falta">Faltando ${brl(-d)}</b>`;
+}
+function blocoConferencia(r, val = {}) {
+  return `<div class="conf"><h4>Conferência</h4>
+    <p class="muted pequeno">Ponha quanto você conferiu de cada forma. O que ficar em branco dá para conferir depois.</p>
+    ${CONF.map(([k, n, dica]) => {
+      const e = esperadoConf(r, k), v = val[k];
+      return `<div class="conf-linha"><label for="cf-${k}" class="conf-n"><b>${n}</b><small>${dica} · sistema ${brl(e)}</small></label>
+        <input class="input" id="cf-${k}" name="cf_${k}" inputmode="decimal" placeholder="${fmtNum(e)}" value="${v != null ? fmtNum(v) : ''}" data-i="conf" data-k="${k}" data-e="${e}">
+        <span class="conf-dif" id="cfd-${k}">${difConf(v, e)}</span>
+        ${k === 'dinheiro' ? `<details class="cont-box"><summary>${svg('calc', 'p')}Contar notas e moedas<small>põe quantas tem de cada uma</small></summary>${contador('fc')}</details>` : ''}</div>`;
+    }).join('')}</div>`;
+}
+I.conf = (d, el) => {
+  const box = document.getElementById('cfd-' + d.k); if (!box) return;
+  box.innerHTML = el.value.trim() ? difConf(r2(num(el.value)), +d.e) : '';
 };
+function lerConferencia(f, r) {
+  const itens = {};
+  CONF.forEach(([k]) => { const v = f['cf_' + k].value.trim(); if (v) itens[k] = { esperado: esperadoConf(r, k), conferido: r2(num(v)) }; });
+  return Object.keys(itens).length ? { itens, feita_em: agoraISO(), feita_por: S.me.nome } : null;
+}
 F.fecharCaixa = async f => {
-  if (!f.contado.value.trim() && !confirm('Fechar sem dizer quanto dinheiro tem na gaveta?')) return;
-  if (!confirm('Confirmar o fechamento do caixa?')) return;
   const { cx } = S.fc;
   const peds = await db.pedidosDoCaixa(cx.id);
+  const resumo = resumoCaixa(peds, cx.troco_inicial);
+  const conf = lerConferencia(f, resumo);
+  if (!conf && !confirm('Fechar sem conferir? Depois dá para conferir em Caixas anteriores.')) return;
+  if (!confirm('Confirmar o fechamento do caixa?')) return;
   await db.update('caixas', cx.id, {
     fechado_em: agoraISO(), fechado_por: S.me.nome, obs: f.obs.value.trim() || null,
-    dinheiro_contado: f.contado.value.trim() ? r2(num(f.contado.value)) : null,
-    resumo: resumoCaixa(peds, cx.troco_inicial),
+    dinheiro_contado: conf?.itens.dinheiro ? conf.itens.dinheiro.conferido : null,
+    resumo, conferencia: conf,
   });
+  await tirarPagasDaCozinha();
   await carregar('caixas'); fecharSheet(); render(); toast('Caixa fechado');
+};
+A.conferirCaixa = d => {
+  const c = S.caixas.find(x => x.id === d.id); if (!c || !c.resumo) return;
+  S.fc = { cx: c, r: c.resumo }; S.cont = {};
+  const val = Object.fromEntries(Object.entries(c.conferencia?.itens || {}).map(([k, x]) => [k, x.conferido]));
+  if (val.dinheiro == null && c.dinheiro_contado != null) val.dinheiro = c.dinheiro_contado;
+  abrirSheet(() => `${cab('Conferir caixa', `${dataHora(c.aberto_em)} até ${dataHora(c.fechado_em)}`)}
+    ${tabelaResumo(c.resumo)}
+    <form data-f="conferirCaixa" style="margin-top:16px">${blocoConferencia(c.resumo, val)}
+      <button class="btn marca gg bloco" type="submit">${svg('check')}Salvar conferência</button></form>`);
+};
+F.conferirCaixa = async f => {
+  const { cx, r } = S.fc;
+  const conf = lerConferencia(f, r);
+  if (!conf) { toast('Ponha pelo menos um valor conferido', true); return; }
+  await db.update('caixas', cx.id, { conferencia: conf, dinheiro_contado: conf.itens.dinheiro ? conf.itens.dinheiro.conferido : cx.dinheiro_contado ?? null });
+  await carregar('caixas'); await fecharTodas(); render(); toast('Conferência salva');
+};
+function tabelaConferencia(c) {
+  const it = c.conferencia?.itens || (c.dinheiro_contado != null ? { dinheiro: { esperado: c.resumo?.esperado_dinheiro || 0, conferido: c.dinheiro_contado } } : null);
+  if (!it) return '';
+  return `<div class="cartao"><table class="tabela conf-tab">
+    <tr><th>Conferência</th><th class="n">Sistema</th><th class="n">Conferido</th></tr>
+    ${CONF.map(([k, n]) => it[k] ? `<tr><td>${n}<br>${difConf(it[k].conferido, it[k].esperado)}</td><td class="n">${brl(it[k].esperado)}</td><td class="n forte">${brl(it[k].conferido)}</td></tr>` : '').join('')}
+  </table>${c.conferencia ? `<p class="muted pequeno" style="margin:8px 2px 0">Conferido por ${esc(c.conferencia.feita_por || '')} em ${dataHora(c.conferencia.feita_em)}</p>` : ''}</div>`;
+}
+const situacaoConf = c => {
+  const it = c.conferencia?.itens;
+  if (!it && c.dinheiro_contado == null) return 'falta conferir';
+  const difs = it ? Object.values(it).map(x => r2(x.conferido - x.esperado)) : [r2(c.dinheiro_contado - (c.resumo?.esperado_dinheiro || 0))];
+  return difs.every(x => x === 0) ? 'conferido' : 'com diferença';
 };
 A.verCaixa = d => {
   const c = S.caixas.find(x => x.id === d.id);
   abrirSheet(() => `${cab('Resumo do caixa', `${dataHora(c.aberto_em)} até ${dataHora(c.fechado_em)}`)}
     <p class="muted pequeno" style="margin-top:0">Aberto por ${esc(c.aberto_por || '')} · fechado por ${esc(c.fechado_por || '')}</p>
     ${c.resumo ? tabelaResumo(c.resumo) : ''}
-    ${c.dinheiro_contado != null ? `<div class="cartao"><div class="total-linha"><span>Dinheiro contado</span><b>${brl(c.dinheiro_contado)}</b></div>
-      <div class="total-linha"><span>Diferença</span><b>${brl(r2(c.dinheiro_contado - (c.resumo?.esperado_dinheiro || 0)))}</b></div></div>` : ''}
-    ${c.obs ? `<div class="obs" style="margin-top:12px">${svg('note', 'p')}${esc(c.obs)}</div>` : ''}`);
+    ${tabelaConferencia(c)}
+    ${c.obs ? `<div class="obs" style="margin-top:12px">${svg('note', 'p')}${esc(c.obs)}</div>` : ''}
+    ${c.resumo && tem('admin', 'caixa') ? `<div class="rodape-sheet"><button class="btn ${c.conferencia ? 'suave' : 'marca'} gg bloco" data-a="conferirCaixa" data-id="${c.id}">${svg('check')}${c.conferencia ? 'Refazer conferência' : 'Conferir agora'}</button></div>` : ''}`);
 };
 
 // ---------- receber (uma ou várias comandas) ----------
@@ -1318,11 +1460,22 @@ A.pagConfirmar = async (d, el) => {
   const agora = agoraISO();
   try {
     for (let i = 0; i < peds.length; i++) {
-      await salvarPedido(peds[i].id, {
-        pago: true, pago_em: agora, pago_por: S.me.nome, caixa_id: cx.id, pagamento_grupo: grupo,
-        desconto: descs[i], total: totais[i], troco: trocos[i],
-        pagamentos: pags.map((x, j) => ({ forma: x.forma, valor: porForma[j][i] })).filter(x => x.valor > 0),
-      });
+      // grava só se a comanda não mudou de valor; se a cozinha só marcou pronto, tenta de novo
+      const feitas = peds.slice(0, i).map(tituloTxt);
+      const aviso = m => new Error(m + (feitas.length ? ` Já recebidas: ${feitas.join(', ')}.` : ''));
+      for (let tentativa = 0; ; tentativa++) {
+        const atual = tentativa ? await db.pedido(peds[i].id) : peds[i];
+        if (!emAberto(atual)) throw aviso(`${tituloTxt(peds[i])} já foi recebida ou cancelada em outro aparelho.`);
+        if (r2(+atual.subtotal) !== r2(+peds[i].subtotal)) throw aviso(`${tituloTxt(peds[i])} mudou agora há pouco (alguém pôs ou tirou item). Confira o valor e receba de novo.`);
+        try {
+          await salvarPedido(peds[i].id, {
+            pago: true, pago_em: agora, pago_por: S.me.nome, caixa_id: cx.id, pagamento_grupo: grupo,
+            desconto: descs[i], total: totais[i], troco: trocos[i],
+            pagamentos: pags.map((x, j) => ({ forma: x.forma, valor: porForma[j][i] })).filter(x => x.valor > 0),
+          }, { versao: atual.versao || 0 });
+          break;
+        } catch (e) { if (e.message !== 'CONFLITO' || tentativa >= 4) throw e; }
+      }
       S.sel.delete(peds[i].id);
     }
   } finally {

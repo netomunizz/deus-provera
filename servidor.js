@@ -97,7 +97,7 @@ function errou(ip) {
 const ADMIN = ['admin', 'caixa'];
 const SO_ADMIN = new Set(['listUsuarios', 'criarUsuario', 'atualizarUsuario', 'definirSenha', 'removeTudo', 'removeOnde',
   'pedidosPagosPeriodo', 'pedidosCanceladosPeriodo', 'pedidosDoCaixa']);
-const PERMITIDOS = new Set(['list', 'pedidosRecentes', 'insert', 'update', 'remove', ...SO_ADMIN]);
+const PERMITIDOS = new Set(['list', 'pedidosRecentes', 'pedido', 'insert', 'update', 'remove', ...SO_ADMIN]);
 const CAMPOS_PAGAMENTO = ['pago', 'pago_em', 'pago_por', 'caixa_id', 'pagamento_grupo', 'pagamentos', 'troco', 'desconto'];
 const PROIBIDAS = new Set(['__proto__', 'prototype', 'constructor']);
 
@@ -200,7 +200,8 @@ async function api(req, res, rota) {
       if (!eu) return json(res, 401, { erro: 'Sessão expirada. Entre de novo.' });
       if (typeof fn !== 'string' || !PERMITIDOS.has(fn)) return json(res, 400, { erro: 'Operação inválida' });
       if (fn === 'insert') args[1] = limpar(args[1]);
-      if (fn === 'update') args[2] = limpar(args[2]);
+      if (fn === 'update') { args[2] = limpar(args[2]); args[3] = Number.isInteger(args[3]?.versao) ? { versao: args[3].versao } : undefined; }
+      if (fn === 'pedido') args.splice(0, args.length, String(args[0]));
       const nega = autorizar(eu, fn, args);
       if (nega) return json(res, 403, { erro: nega });
 
