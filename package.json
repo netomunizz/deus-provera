@@ -1,7 +1,12 @@
 {
-  "name": "deus-provera",
+  "name": "gestao-facil-lanchonete",
+  "description": "Gestão Fácil Lanchonete: pedidos, cozinha e caixa",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
   "scripts": {
     "rede": "node servidor.js"
   }

@@ -1,10 +1,29 @@
 # Nunca publicar: dados reais, senhas, sessões e fotos enviadas na rede interna
+# documentos internos (riscos, recuperação, auditoria): só no computador
+interno/
 dados-rede.json
 dados-rede.json.tmp
 uploads/
 *.log
 .env
 .env.*
+!.env.example
+# chaves e certificados
+*.pem
+*.key
+*.p12
+*.pfx
+# backups e temporários
+*.bak
+*.bundle
+*.tmp
+*.zip
+# sistema e editores
+.DS_Store
+Thumbs.db
+desktop.ini
+.vscode/
+.idea/
 node_modules/
 # ferramentas de desenvolvimento (não fazem parte do site)
 .impeccable/

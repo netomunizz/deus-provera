@@ -108,8 +108,21 @@ function criarRede() {
 // ------------------------------------------------------------
 //  Nuvem (Supabase)
 // ------------------------------------------------------------
+// Biblioteca do Supabase guardada no próprio projeto (versão fixa, conferida pelo
+// registro oficial do npm). Nada de código vindo de site de terceiros na hora de abrir.
+const SUPABASE_JS = 'js/vendor/supabase-2.120.0.js';
+function carregarSupabase() {
+  if (globalThis.supabase?.createClient) return Promise.resolve(globalThis.supabase);
+  return new Promise((ok, falha) => {
+    const s = document.createElement('script');
+    s.src = SUPABASE_JS;
+    s.onload = () => globalThis.supabase?.createClient ? ok(globalThis.supabase) : falha(new Error('Não foi possível carregar o sistema'));
+    s.onerror = () => falha(new Error('Sem internet para carregar o sistema'));
+    document.head.append(s);
+  });
+}
 async function criarNuvem() {
-  const { createClient } = await import('https://esm.sh/@supabase/supabase-js@2');
+  const { createClient } = await carregarSupabase();
   const sb = createClient(CONFIG.SUPABASE_URL, CONFIG.SUPABASE_KEY, {
     auth: { persistSession: true, autoRefreshToken: true },
   });

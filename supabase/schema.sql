@@ -110,15 +110,18 @@ returns text language sql stable security definer set search_path = public as $$
   select papel from public.profiles where id = auth.uid() and ativo
 $$;
 
--- Existe algum administrador? (usado na tela de primeiro acesso)
+-- O sistema já foi instalado? (usado na tela de primeiro acesso)
+-- Conta qualquer usuário: com gente cadastrada, a tela de "primeiro administrador" nunca aparece.
 create or replace function public.existe_admin()
 returns boolean language sql stable security definer set search_path = public as $$
-  select exists (select 1 from public.profiles where papel = 'admin')
+  select exists (select 1 from public.profiles)
 $$;
 grant execute on function public.existe_admin() to anon, authenticated;
 
 -- Cria o perfil quando um usuário é cadastrado.
--- O primeiro usuário vira administrador; os demais ficam sem papel até o admin definir.
+-- Só o primeiro usuário de um sistema vazio vira administrador; os demais ficam sem
+-- papel (não veem nada) até um administrador definir. Mesmo que o administrador mude
+-- de papel ou seja excluído, um cadastro novo nunca vira administrador sozinho.
 create or replace function public.novo_usuario()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
@@ -127,7 +130,7 @@ begin
     new.id,
     coalesce(new.raw_user_meta_data->>'username', split_part(new.email, '@', 1)),
     coalesce(new.raw_user_meta_data->>'nome', ''),
-    case when exists (select 1 from public.profiles where papel = 'admin') then null else 'admin' end
+    case when exists (select 1 from public.profiles) then null else 'admin' end
   );
   return new;
 end $$;
