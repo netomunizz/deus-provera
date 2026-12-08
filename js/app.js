@@ -316,54 +316,98 @@ A.sair = async () => {
 // ============================================================
 //  Entrada
 // ============================================================
-const topoEntrada = () => `<header class="cab-entrada">
-    <img src="img/logo-topo.jpg" alt=""><div><b>Lanchonete Deus Proverá</b><span>Acarajé &amp; Cia</span></div>
-    ${botaoTema('btn-topo so-icone')}</header>`;
-function telaLogin(erro = '') {
-  const teste = db.modo === 'demo';
-  return `<div class="entrada">${topoEntrada()}
-    <form class="painel-entrada" data-f="login" autocomplete="on">
-      <h1>Entrar</h1>
-      <p class="sub">Use o seu usuário e senha.</p>
-      <label class="campo"><span>Usuário</span>
-        <input class="input" name="u" autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" required></label>
-      <label class="campo"><span>Senha</span>
-        <input class="input" name="s" type="password" autocomplete="current-password" required></label>
-      <div class="erro-msg" id="login-erro">${esc(erro)}</div>
-      <button class="btn escuro gg bloco" type="submit">Entrar</button>
-    </form>
-    ${teste ? `<footer class="rodape-entrada">Demonstração: os dados ficam só neste aparelho. Entrar direto como:
-      <div class="opcoes">${[['admin', 'Administrador'], ['garcom', 'Garçom'], ['cozinha', 'Cozinha']].map(([u, n]) => `<button type="button" class="opcao" data-a="demoLogin" data-u="${u}">${n}</button>`).join('')}</div></footer>` : ''}
+// Tela de entrada: a marca em cima (celular) ou à esquerda (computador), o formulário numa folha clara.
+const saudacao = () => { const h = new Date().getHours(); return h < 5 ? 'Boa noite!' : h < 12 ? 'Bom dia!' : h < 18 ? 'Boa tarde!' : 'Boa noite!'; };
+let entradaAnimada = false; // a chegada anima só na primeira vez, não a cada troca de tema
+function cascaEntrada(conteudo, extra = '') {
+  const anima = !entradaAnimada; entradaAnimada = true;
+  return `<div class="login ${anima ? 'anima' : ''}">
+    <section class="login-marca" aria-label="Lanchonete Deus Proverá, Acarajé e Cia">
+      <div class="login-topo">${botaoTema('btn-topo so-icone btn-vidro')}</div>
+      <div class="login-sol" aria-hidden="true"></div>
+      <img class="login-logo" src="icons/icon-512.png" width="512" height="512" alt="Lanchonete Deus Proverá, Acarajé e Cia. Deus é bom o tempo todo">
+      <p class="login-frase">Comandas, cozinha e caixa num lugar só.</p>
+    </section>
+    <main class="login-folha"><div class="login-conteudo">${conteudo}</div>${extra}</main>
   </div>`;
 }
+const campoEntrada = ({ rotulo, nome, ico, tipo = 'text', extra = '', senha = false }) => `
+  <label class="campo-login"><span class="rotulo">${rotulo}</span>
+    <span class="caixa-campo ${senha ? 'com-olho' : ''}">${svg(ico)}
+      <input class="input" name="${nome}" type="${tipo}" ${extra}>
+      ${senha ? `<button type="button" class="ver-senha" data-a="verSenha" aria-pressed="false">${svg('olho', 'p')}<span>Mostrar</span></button>` : ''}
+    </span></label>`;
+function telaLogin(erro = '') {
+  const teste = db.modo === 'demo';
+  return cascaEntrada(`<form data-f="login" autocomplete="on" novalidate>
+      <h1>${saudacao()}</h1>
+      <p class="login-sub">Entre com o seu usuário e senha.</p>
+      ${campoEntrada({ rotulo: 'Usuário', nome: 'u', ico: 'user', extra: 'autocomplete="username" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="next" required' })}
+      ${campoEntrada({ rotulo: 'Senha', nome: 's', ico: 'key', tipo: 'password', senha: true, extra: 'autocomplete="current-password" enterkeyhint="go" required' })}
+      <p class="aviso-caps" id="aviso-caps" hidden>${svg('alert', 'p')}O Caps Lock está ligado</p>
+      <div class="erro-login" id="login-erro" role="alert" ${erro ? '' : 'hidden'}>${svg('alert', 'p')}<span>${esc(erro)}</span></div>
+      <button class="btn marca gg bloco btn-entrar" type="submit"><span>Entrar</span>${svg('chevron', 'p')}</button>
+      <p class="login-ajuda">Esqueceu a senha? Peça para o administrador trocar.</p>
+    </form>`,
+    teste ? `<footer class="login-demo">
+      <p>Demonstração: os dados ficam só neste aparelho. Entrar direto como:</p>
+      <div class="opcoes">${[['admin', 'Administrador'], ['garcom', 'Garçom'], ['cozinha', 'Cozinha']].map(([u, n]) => `<button type="button" class="opcao" data-a="demoLogin" data-u="${u}">${n}</button>`).join('')}</div></footer>` : '');
+}
+function erroEntrada(msg) {
+  const box = $('#login-erro'); if (!box) return;
+  box.querySelector('span').textContent = msg; box.hidden = !msg;
+}
+function botaoCarregando(btn, carregando, texto) {
+  btn.disabled = carregando; btn.classList.toggle('carregando', carregando);
+  btn.querySelector('span').textContent = texto;
+}
 F.login = async f => {
-  const btn = f.querySelector('button[type=submit]'); btn.disabled = true; btn.textContent = 'Entrando…';
+  const btn = f.querySelector('button[type=submit]');
+  if (!f.u.value.trim()) { erroEntrada('Escreva o seu usuário.'); f.u.focus(); return; }
+  if (!f.s.value) { erroEntrada('Escreva a sua senha.'); f.s.focus(); return; }
+  erroEntrada(''); botaoCarregando(btn, true, 'Entrando…');
   try { S.me = await db.login(f.u.value, f.s.value); await entrar(); }
-  catch (e) { $('#login-erro').textContent = e.message; btn.disabled = false; btn.textContent = 'Entrar'; }
+  catch (e) { erroEntrada(e.message); botaoCarregando(btn, false, 'Entrar'); f.s.select(); }
 };
 A.demoLogin = async d => { const f = $('form[data-f=login]'); f.u.value = d.u; f.s.value = '123456'; await F.login(f); };
+// mostrar a senha ajuda quem digita devagar no celular
+A.verSenha = (d, el) => {
+  const inp = el.parentElement.querySelector('input'); const ver = inp.type === 'password';
+  inp.type = ver ? 'text' : 'password';
+  el.setAttribute('aria-pressed', String(ver));
+  el.innerHTML = `${svg(ver ? 'olhoFechado' : 'olho', 'p')}<span>${ver ? 'Esconder' : 'Mostrar'}</span>`;
+  inp.focus({ preventScroll: true });
+};
+// aviso de Caps Lock ligado no campo de senha
+['keydown', 'keyup'].forEach(t => document.addEventListener(t, e => {
+  if (!e.target?.matches?.('.login input[type=password], .login input[name=s], .login input[name=s2]') || !e.getModifierState) return;
+  const a = document.getElementById('aviso-caps'); if (a) a.hidden = !e.getModifierState('CapsLock');
+}));
 
 function telaPrimeiroAdmin() {
-  return `<div class="entrada">${topoEntrada()}<form class="painel-entrada" data-f="primeiroAdmin">
+  return cascaEntrada(`<form data-f="primeiroAdmin" novalidate>
     <h1>Primeiro acesso</h1>
-    <p class="muted" style="margin:-10px 0 18px">Crie o usuário do dono, que também é o caixa.</p>
-    <label class="campo"><span>Seu nome</span><input class="input" name="nome" required></label>
-    <label class="campo"><span>Usuário (para entrar)</span><input class="input" name="u" autocapitalize="none" autocorrect="off" required placeholder="ex.: joao"></label>
-    <label class="campo"><span>Senha (mínimo 6)</span><input class="input" name="s" type="password" minlength="6" autocomplete="new-password" required></label>
-    <label class="campo"><span>Repita a senha</span><input class="input" name="s2" type="password" minlength="6" autocomplete="new-password" required></label>
-    <div class="erro-msg" id="login-erro"></div>
-    <button class="btn escuro gg bloco" type="submit">Criar e entrar</button>
+    <p class="login-sub">Crie o usuário do dono. Ele também faz o caixa.</p>
+    ${campoEntrada({ rotulo: 'Seu nome', nome: 'nome', ico: 'user', extra: 'autocomplete="name" required' })}
+    ${campoEntrada({ rotulo: 'Usuário (para entrar)', nome: 'u', ico: 'user', extra: 'autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="ex.: joao" required' })}
+    ${campoEntrada({ rotulo: 'Senha (mínimo 6)', nome: 's', ico: 'key', tipo: 'password', senha: true, extra: 'minlength="6" autocomplete="new-password" required' })}
+    ${campoEntrada({ rotulo: 'Repita a senha', nome: 's2', ico: 'key', tipo: 'password', senha: true, extra: 'minlength="6" autocomplete="new-password" required' })}
+    <p class="aviso-caps" id="aviso-caps" hidden>${svg('alert', 'p')}O Caps Lock está ligado</p>
+    <div class="erro-login" id="login-erro" role="alert" hidden>${svg('alert', 'p')}<span></span></div>
+    <button class="btn marca gg bloco btn-entrar" type="submit"><span>Criar e entrar</span>${svg('chevron', 'p')}</button>
     <button class="btn fantasma bloco" type="button" data-a="jaTenhoConta" style="margin-top:8px">Já tenho conta</button>
-  </form></div>`;
+  </form>`);
 }
 F.primeiroAdmin = async f => {
-  if (f.s.value !== f.s2.value) { $('#login-erro').textContent = 'As senhas não são iguais'; return; }
-  if (!normUser(f.u.value)) { $('#login-erro').textContent = 'Usuário inválido. Use letras e números.'; return; }
-  const btn = f.querySelector('button[type=submit]'); btn.disabled = true;
+  if (!f.nome.value.trim()) { erroEntrada('Escreva o seu nome.'); f.nome.focus(); return; }
+  if (!normUser(f.u.value)) { erroEntrada('Usuário inválido. Use letras e números.'); f.u.focus(); return; }
+  if (f.s.value.length < 6) { erroEntrada('A senha precisa ter pelo menos 6 letras ou números.'); f.s.focus(); return; }
+  if (f.s.value !== f.s2.value) { erroEntrada('As duas senhas não são iguais.'); f.s2.focus(); return; }
+  const btn = f.querySelector('button[type=submit]'); erroEntrada(''); botaoCarregando(btn, true, 'Criando…');
   try {
     S.me = await db.criarPrimeiroAdmin({ nome: f.nome.value.trim(), username: f.u.value, senha: f.s.value });
     S.semAdmin = false; await entrar(); toast('Administrador criado');
-  } catch (e) { $('#login-erro').textContent = e.message; btn.disabled = false; }
+  } catch (e) { erroEntrada(e.message); botaoCarregando(btn, false, 'Criar e entrar'); }
 };
 A.jaTenhoConta = () => { S.semAdmin = false; render(); };
 
