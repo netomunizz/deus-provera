@@ -663,15 +663,15 @@ body.pc .cabeca h2 { font-size: 28px; }
 body.pc .barra-acao { left: calc(var(--lateral) + 24px); right: 24px; bottom: 24px; }
 body.pc #toast { left: calc(50% + var(--lateral) / 2); }
 body.pc .sheet { max-width: 680px; }
-body.pc .sheet:has(.fixa-prod) { max-width: 980px; }
-body.pc .sheet .cardapio { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+body.pc .sheet.com-prod { max-width: 980px; }
+body.pc .sheet .cardapio { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
 @media (min-width: 1500px) { body.pc .cardapio, body.pc .cmds, body.pc .comandas, body.pc .fila { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
 
 body.pc .caixa-topo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: stretch; }
 body.pc .caixa-topo .btn.bloco { width: auto; padding: 0 34px; min-height: 0; }
 
 /* Nova comanda no PC: cardápio à esquerda, pedido à direita */
-body.pc .sheet:has(.pdv) { max-width: 1280px; height: min(860px, 90dvh); max-height: 90dvh; padding: 0; overflow: hidden; }
+body.pc .sheet.com-pdv { max-width: 1280px; height: min(860px, 90dvh); max-height: 90dvh; padding: 0; overflow: hidden; }
 .pdv { display: grid; grid-template-columns: minmax(0, 1fr) 400px; height: 100%; }
 .pdv-prod { overflow: auto; padding: 0 24px 24px; overscroll-behavior: contain; }
 .pdv-prod .cab-sheet::before { display: none; }

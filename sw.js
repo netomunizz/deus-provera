@@ -1,8 +1,8 @@
 // Service worker: deixa o app instalável e abre mesmo com internet ruim.
 // Sempre tenta a rede primeiro (para pegar atualizações) e usa o cache se falhar.
-const CACHE = 'deus-provera-v7';
-const ARQUIVOS = ['./', 'index.html', '404.html', 'js/inicio.js', 'css/app.css', 'js/app.js', 'js/db.js', 'js/config.js',
-  'js/store.js', 'js/cardapio.js', 'js/icones.js', 'assets/fonts/lexend-latin.woff2', 'manifest.webmanifest', 'icons/icon-192.png', 'img/logo.jpg', 'img/logo-topo.jpg'];
+const CACHE = 'deus-provera-v9';
+const ARQUIVOS = ['./', 'index.html', '404.html', 'js/inicio.js', 'css/app.css?v=9', 'js/app.js', 'js/db.js', 'js/config.js',
+  'js/store.js', 'js/cardapio.js', 'js/icones.js', 'assets/fonts/lexend-latin.woff2', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/favicon-32.png', 'icons/favicon-48.png', 'img/logo.jpg', 'img/logo-topo.jpg'];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(ARQUIVOS)).then(() => self.skipWaiting()));

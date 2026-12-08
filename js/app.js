@@ -142,6 +142,9 @@ function pintarSheet(s) {
   const sh = s.el.firstChild, st = sh.scrollTop;
   const rol = {}; sh.querySelectorAll('[data-rolar]').forEach(e => (rol[e.dataset.rolar] = e.scrollTop));
   sh.innerHTML = s.render();
+  // classes no lugar de :has() (navegadores antigos não entendem :has)
+  sh.classList.toggle('com-pdv', !!sh.querySelector('.pdv'));
+  sh.classList.toggle('com-prod', !!sh.querySelector('.fixa-prod'));
   sh.scrollTop = st;
   sh.querySelectorAll('[data-rolar]').forEach(e => { if (rol[e.dataset.rolar]) e.scrollTop = rol[e.dataset.rolar]; });
   s.depois && s.depois(sh);
