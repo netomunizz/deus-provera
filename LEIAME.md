@@ -92,7 +92,7 @@ Para começar do zero, desligue o servidor e apague o arquivo `dados-rede.json`.
 ## Dia a dia
 
 1. **Caixa:** abre o caixa informando o troco que já está na gaveta.
-2. **Garçom:** em **Pedir**, toca nos produtos (o "+" vermelho), escolhe as opções e toca em **Continuar**. Na tela seguinte escolhe **Comanda avulsa** ou **Delivery** e escreve o **nome do cliente** (obrigatório). Depois toca em **Enviar para a cozinha**. Para achar um produto rápido, use a **lupa** no alto da lista; a aba **Todos** mostra o cardápio inteiro. O acarajé já vem marcado **Sem pimenta**.
+2. **Garçom:** em **Comandas**, toca em **Nova comanda**, toca nos produtos (o "+" vermelho), escolhe as opções e toca em **Continuar**. Na tela seguinte escolhe **Comanda avulsa** ou **Delivery** e escreve o **nome do cliente** (obrigatório). Depois toca em **Enviar para a cozinha**. Para achar um produto rápido, use a **lupa** no alto da lista; a aba **Todos** mostra o cardápio inteiro. O acarajé já vem marcado **Sem pimenta**.
 3. **Cozinha:** o pedido aparece na fila com um aviso sonoro. Toca em **Começar a fazer** e depois em **Está pronto**.
 4. **Garçom:** em **Comandas**, toca em **Entregue** quando levar à mesa.
 5. **Caixa:** na tela **Caixa** vê todas as comandas abertas com os itens. Pode pôr mais itens (**+ Item**) ou tocar em **Receber**. Para juntar várias comandas (a mesa toda, por exemplo), toca no **círculo** de cada uma e depois em **Receber juntas**. Escolhe a forma de pagamento; em dinheiro, os botões de nota já mostram o troco.
@@ -132,3 +132,12 @@ supabase/schema.sql     banco de dados (rodar uma vez no Supabase)
 sw.js, manifest.webmanifest, icons/   instalar como app
 img/                    imagens dos produtos de demonstração
 ```
+
+## Versão PC / notebook
+
+Num computador ou notebook aparece no alto o botão **Mobile / PC**.
+
+- **PC:** menu do lado esquerdo e telas largas. Em **Nova comanda**, o cardápio fica à esquerda e o pedido à direita: clica nos produtos, escreve o nome e envia, tudo na mesma tela.
+- **Mobile:** o sistema fica com cara de celular, no meio da tela.
+
+A escolha fica guardada naquele computador. No celular o botão não aparece: lá é sempre a versão Mobile.

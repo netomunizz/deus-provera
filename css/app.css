@@ -627,6 +627,84 @@ body:has(.entrada) { background: var(--sup); }
   .topo { padding-left: 24px; padding-right: 20px; }
   main { padding-left: 24px; padding-right: 24px; }
 }
+/* ---------- Botão Mobile / PC (só aparece em tela grande) ---------- */
+.seg-tela { display: inline-flex; padding: 3px; gap: 2px; border-radius: 999px; background: var(--sup-2); border: 1px solid var(--linha); }
+.seg-tela button { display: inline-flex; align-items: center; gap: 6px; min-height: 38px; padding: 0 14px; border: 0; border-radius: 999px; background: none; color: var(--tinta-2); font-weight: 600; font-size: 14px; cursor: pointer; transition: background-color .18s ease, color .18s ease; }
+.seg-tela button:hover { color: var(--tinta); }
+.seg-tela button[aria-pressed="true"] { background: var(--sup); color: var(--tinta); box-shadow: 0 1px 3px rgba(0, 0, 0, .12); }
+.cabeca-acao .btn { flex: none; }
+
+/* ---------- Versão PC / notebook ---------- */
+body.pc { --lateral: 248px; }
+body.pc .topo { padding-left: 20px; padding-right: 24px; gap: 10px; }
+body.pc .topo .marca b { font-size: 17px; }
+body.pc .faixa-modo { margin-left: var(--lateral); }
+body.pc .nav {
+  inset: calc(var(--alt-topo) + var(--topo)) auto 0 0; width: var(--lateral);
+  flex-direction: column; justify-content: flex-start; gap: 4px; padding: 20px 14px;
+  border-top: 0; border-right: 1px solid var(--linha); background: var(--sup);
+  backdrop-filter: none; -webkit-backdrop-filter: none;
+}
+body.pc .nav button {
+  flex: none; max-width: none; width: 100%; min-height: 50px; padding: 0 12px 0 6px;
+  flex-direction: row; justify-content: flex-start; gap: 12px; border-radius: var(--r-2);
+  font-size: 15.5px; color: var(--tinta-2); transition: background-color .18s ease, color .18s ease;
+}
+body.pc .nav button:hover { background: var(--sup-2); color: var(--tinta); }
+body.pc .nav button .pilula { width: 40px; height: 36px; border-radius: var(--r-1, 10px); }
+body.pc .nav button.ativa { background: var(--sol-suave); color: var(--tinta); }
+body.pc .nav button.ativa .pilula { background: var(--sol); }
+body.pc .nav .bolinha { position: static; margin-left: auto; border: 0; }
+body.pc main { max-width: none; margin: 0 0 0 var(--lateral); padding: 28px 40px 64px; }
+body.pc main > * { max-width: 1320px; }
+body.pc main.sem-nav { margin-left: auto; margin-right: auto; max-width: 1200px; }
+body.pc .cabeca { margin-bottom: 18px; }
+body.pc .cabeca h2 { font-size: 28px; }
+body.pc .barra-acao { left: calc(var(--lateral) + 24px); right: 24px; bottom: 24px; }
+body.pc #toast { left: calc(50% + var(--lateral) / 2); }
+body.pc .sheet { max-width: 680px; }
+body.pc .sheet:has(.fixa-prod) { max-width: 980px; }
+body.pc .sheet .cardapio { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (min-width: 1500px) { body.pc .cardapio, body.pc .cmds, body.pc .comandas, body.pc .fila { grid-template-columns: repeat(4, minmax(0, 1fr)); } }
+
+body.pc .caixa-topo { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 14px; align-items: stretch; }
+body.pc .caixa-topo .btn.bloco { width: auto; padding: 0 34px; min-height: 0; }
+
+/* Nova comanda no PC: cardápio à esquerda, pedido à direita */
+body.pc .sheet:has(.pdv) { max-width: 1280px; height: min(860px, 90dvh); max-height: 90dvh; padding: 0; overflow: hidden; }
+.pdv { display: grid; grid-template-columns: minmax(0, 1fr) 400px; height: 100%; }
+.pdv-prod { overflow: auto; padding: 0 24px 24px; overscroll-behavior: contain; }
+.pdv-prod .cab-sheet::before { display: none; }
+.pdv-prod .fixa-prod { top: 70px; margin: 0 -24px 12px; padding: 4px 24px 8px; }
+.pdv-prod .fixa-prod .pilulas { margin-left: -24px; margin-right: -24px; padding-left: 24px; padding-right: 24px; }
+.pdv-ped { display: flex; flex-direction: column; overflow: auto; padding: 0 22px; background: var(--sup-2); border-left: 1px solid var(--linha); overscroll-behavior: contain; }
+.pdv-ped .input { background: var(--sup); }
+.pdv-ped .bloco-sheet { margin-bottom: 18px; }
+.pdv-cab { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 10px; padding: 22px 0 14px; background: var(--sup-2); }
+.pdv-cab h3 { font-size: 21px; font-weight: 700; }
+.pdv-cab .conta { font-size: 14px; font-weight: 600; color: var(--tinta-2); background: var(--sup); border: 1px solid var(--linha); border-radius: 999px; padding: 1px 10px; }
+.pdv-ped .vazio { padding: 26px 12px; background: var(--sup); border: 1px dashed var(--linha-forte); border-radius: var(--r-2); }
+.pdv-ped .vazio span { display: block; font-size: 14px; color: var(--tinta-2); font-weight: 400; margin-top: 4px; }
+.pdv-ped .item-ed { background: var(--sup); border: 1px solid var(--linha); border-radius: var(--r-2); padding: 10px 12px; margin-bottom: 8px; }
+.pdv-rodape { position: sticky; bottom: 0; margin: auto -22px 0; padding: 14px 22px 20px; display: grid; gap: 8px; background: var(--sup-2); border-top: 1px solid var(--linha); }
+.pdv-rodape .total-linha { margin: 0 0 4px; }
+
+/* produtos dentro das janelas: uma coluna (fora do modo PC) */
+.sheet .cardapio { grid-template-columns: minmax(0, 1fr); }
+
+/* ---------- Mobile numa tela grande: o app fica com cara de celular ---------- */
+body.mobile-largo { --larg-cel: 460px; background: var(--sup-2); }
+body.mobile-largo #app { max-width: var(--larg-cel); margin: 0 auto; min-height: 100dvh; background: var(--fundo); box-shadow: 0 0 0 1px var(--linha), 0 20px 50px -20px rgba(0, 0, 0, .25); }
+body.mobile-largo .nav { left: 50%; right: auto; width: var(--larg-cel); transform: translateX(-50%); }
+body.mobile-largo .barra-acao { max-width: calc(var(--larg-cel) - 20px); }
+body.mobile-largo .cardapio, body.mobile-largo .comandas, body.mobile-largo .fila, body.mobile-largo .cmds { grid-template-columns: minmax(0, 1fr); }
+body.mobile-largo .numeros { grid-template-columns: repeat(2, 1fr); }
+body.mobile-largo .fundo-sheet { align-items: flex-end; padding: 0; }
+body.mobile-largo .sheet { max-width: var(--larg-cel); border-radius: var(--r-4) var(--r-4) 0 0; max-height: 94dvh; }
+body.mobile-largo .rodape-sheet { border-radius: 0; }
+body.mobile-largo .topo .seg-tela button { padding: 0 11px; }
+body.mobile-largo .seg-tela .txt { display: none; }
+
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }

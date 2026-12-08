@@ -39,6 +39,20 @@ function aplicarTema(t) {
   document.documentElement.dataset.tema = t;
   const m = $('meta[name=theme-color]'); if (m) m.content = t === 'escuro' ? '#17181b' : '#ffffff';
 }
+// ---------- formato da tela: Mobile ou PC ----------
+const LAYOUT = 'deusprovera_layout';
+const telaLarga = () => window.innerWidth >= 900;
+const modoTela = () => !telaLarga() ? 'mobile' : (localStorage.getItem(LAYOUT) || (window.innerWidth >= 1024 ? 'pc' : 'mobile'));
+function aplicarLayout() {
+  const m = modoTela(), logado = !!S.me;
+  document.body.classList.toggle('pc', logado && m === 'pc');
+  document.body.classList.toggle('mobile-largo', logado && m === 'mobile' && telaLarga());
+}
+const botaoLayout = () => !telaLarga() ? '' : `<div class="seg-tela" role="group" aria-label="Formato da tela">
+  ${[['mobile', 'celular', 'Mobile'], ['pc', 'monitor', 'PC']].map(([m, ic, nome]) =>
+    `<button data-a="layout" data-m="${m}" aria-pressed="${modoTela() === m}" aria-label="Versão ${nome}" title="Versão ${nome}">${svg(ic, 'p')}<span class="txt">${nome}</span></button>`).join('')}</div>`;
+let largaAntes = telaLarga();
+window.addEventListener('resize', () => { if (telaLarga() !== largaAntes) { largaAntes = telaLarga(); if (S.me) render(); } else aplicarLayout(); });
 const botaoTema = (cls = 'btn-topo so-icone') =>
   `<button class="${cls}" data-a="tema" aria-label="${temaAtual() === 'escuro' ? 'Usar modo claro' : 'Usar modo escuro'}">${svg(temaAtual() === 'escuro' ? 'sun' : 'moon')}</button>`;
 
@@ -59,13 +73,12 @@ const tem = (...p) => S.me && p.includes(S.me.papel);
 
 const ABAS = [
   { id: 'caixa', nome: 'Caixa', ic: 'wallet', p: ['admin', 'caixa'] },
-  { id: 'novo', nome: 'Pedir', ic: 'plus', p: ['admin', 'caixa', 'garcom', 'cozinha'] },
   { id: 'pedidos', nome: 'Comandas', ic: 'receipt', p: ['admin', 'caixa', 'garcom', 'cozinha'] },
   { id: 'cozinha', nome: 'Cozinha', ic: 'chef', p: ['admin', 'caixa', 'garcom', 'cozinha'] },
   { id: 'relatorios', nome: 'Relatórios', ic: 'chart', p: ['admin', 'caixa'] },
   { id: 'cadastros', nome: 'Cadastros', ic: 'sliders', p: ['admin', 'caixa'] },
 ];
-const INICIAL = { admin: 'caixa', caixa: 'caixa', garcom: 'novo', cozinha: 'cozinha' };
+const INICIAL = { admin: 'caixa', caixa: 'caixa', garcom: 'pedidos', cozinha: 'cozinha' };
 const minhasAbas = () => ABAS.filter(a => a.p.includes(S.me.papel));
 
 const STATUS = {
@@ -127,8 +140,10 @@ function abrirSheet(render, { dinamica = false, depois } = {}) {
 }
 function pintarSheet(s) {
   const sh = s.el.firstChild, st = sh.scrollTop;
+  const rol = {}; sh.querySelectorAll('[data-rolar]').forEach(e => (rol[e.dataset.rolar] = e.scrollTop));
   sh.innerHTML = s.render();
   sh.scrollTop = st;
+  sh.querySelectorAll('[data-rolar]').forEach(e => { if (rol[e.dataset.rolar]) e.scrollTop = rol[e.dataset.rolar]; });
   s.depois && s.depois(sh);
 }
 const topoSheet = () => S.sheets[S.sheets.length - 1];
@@ -226,6 +241,7 @@ setInterval(() => {
 // ============================================================
 const app = $('#app');
 function render() {
+  aplicarLayout();
   if (!S.me) { app.innerHTML = S.semAdmin ? telaPrimeiroAdmin() : telaLogin(); return; }
   const abas = minhasAbas();
   if (!abas.some(a => a.id === S.view)) S.view = INICIAL[S.me.papel];
@@ -239,6 +255,7 @@ function render() {
     <header class="topo">
       <div class="marca"><img src="img/logo-topo.jpg" alt="">
         <div><b>${esc(CONFIG.NOME_LANCHONETE)}</b><small>${esc(S.me.nome || S.me.username)} · ${PAPEIS[S.me.papel]}</small></div></div>
+      ${botaoLayout()}
       ${botaoTema()}
       <button class="btn-topo" data-a="sair">${svg('logout', 'p')}Sair</button>
     </header>
@@ -252,6 +269,7 @@ function render() {
     ${S.view === 'novo' ? barraCarrinho(temAbas) : ''}
     ${S.view === 'caixa' ? barraSelecao(temAbas) : ''}`;
 }
+A.layout = d => { localStorage.setItem(LAYOUT, d.m); render(); window.scrollTo(0, 0); };
 A.aba = d => {
   S.view = d.id; localStorage.setItem('lanch_aba_' + S.me.id, d.id);
   render(); window.scrollTo(0, 0);
@@ -860,7 +878,8 @@ VIEWS.pedidos = () => {
   const [, fn] = filtros[S.filtroPedidos];
   let lista = S.pedidos.filter(fn);
   if (S.filtroPedidos === 'hoje') lista = [...lista].reverse();
-  return `<div class="cabeca"><h2>Comandas</h2></div>
+  return `<div class="cabeca cabeca-acao"><h2>Comandas</h2>
+      <button class="btn marca gg" data-a="novaComanda">${svg('plus')}Nova comanda</button></div>
     <div class="pilulas">${Object.entries(filtros).map(([k, [nome, f]]) =>
       `<button class="pilula-btn ${k === S.filtroPedidos ? 'sel' : ''}" data-a="filtroPed" data-k="${k}">${nome}<span class="q">${S.pedidos.filter(f).length}</span></button>`).join('')}</div>
     ${lista.length ? `<div class="cmds">${lista.map(p => linhaComanda(p)).join('')}</div>` : vazio('receipt', 'Nenhuma comanda aqui')}`;
@@ -926,7 +945,7 @@ VIEWS.caixa = () => {
   const anteriores = S.caixas.filter(c => c.fechado_em).slice(0, 8);
   const pagas = S.pedidosCaixa.filter(p => p.pago && p.pago_em).sort((a, b) => b.pago_em.localeCompare(a.pago_em));
   const excluidas = S.pedidos.filter(p => p.status === 'cancelado' && p.dia === hojeStr());
-  return `${cx ? `<div class="faixa-caixa"><span class="ponto"></span>
+  return `<div class="caixa-topo">${cx ? `<div class="faixa-caixa"><span class="ponto"></span>
         <button class="info" data-a="resumoCaixa"><span><small>Aberto desde ${hora(cx.aberto_em)}</small><b>${brl(r.total)}</b></span></button>
         <button class="btn peq suave so-ico" data-a="contarDinheiro" aria-label="Calculadora de dinheiro" title="Contar dinheiro">${svg('calc')}</button>
         <button class="btn peq suave" data-a="fecharCaixa">${svg('lock', 'p')}Fechar</button></div>`
@@ -934,7 +953,7 @@ VIEWS.caixa = () => {
         <span class="info"><span>Caixa fechado <small>abra para receber</small></span></span>
         <button class="btn peq suave so-ico" data-a="contarDinheiro" aria-label="Calculadora de dinheiro" title="Contar dinheiro">${svg('calc')}</button>
         <button class="btn peq verde" data-a="abrirCaixa">Abrir caixa</button></div>`}
-    <button class="btn marca gg bloco" style="margin-top:14px" data-a="novaComanda">${svg('plus')}Nova comanda</button>
+    <button class="btn marca gg bloco" data-a="novaComanda">${svg('plus')}Nova comanda</button></div>
     <div class="cabeca" style="margin-top:20px"><h2 style="font-size:20px">Comandas abertas <span class="conta">${abertas.length}</span></h2>
       ${abertas.length > 1 && !S.juntar ? `<button class="btn peq suave" data-a="juntar">${svg('layers', 'p')}Juntar</button>` : ''}</div>
     ${S.juntar ? `<div class="aviso-juntar">${svg('layers')}<span>Toque nas comandas que vão ser pagas juntas</span>
@@ -960,6 +979,7 @@ VIEWS.caixa = () => {
 };
 // lançar uma comanda sem sair da tela do caixa
 A.novaComanda = () => abrirSheet(() => {
+  if (document.body.classList.contains('pc')) return telaPdv();
   const c = S.carrinho;
   const q = {}; c.itens.forEach(i => (q[i.produto_id] = (q[i.produto_id] || 0) + i.qtd));
   const n = c.itens.reduce((s, i) => s + i.qtd, 0);
@@ -969,6 +989,26 @@ A.novaComanda = () => abrirSheet(() => {
       <button class="btn sol gg bloco" data-a="revisar" ${n ? '' : 'disabled'}>${n ? `Continuar · ${brl(soma(c.itens))}` : 'Escolha os produtos'}${n ? svg('chevron', 'p') : ''}</button>
     </div>`;
 }, { dinamica: true });
+function telaPdv() {
+  const c = S.carrinho, total = soma(c.itens), ok = c.itens.length > 0;
+  const n = c.itens.reduce((s, i) => s + i.qtd, 0);
+  return `<div class="pdv">
+    <section class="pdv-prod" data-rolar="prod">${cab('Nova comanda', 'Clique nos produtos para pôr no pedido')}
+      ${seletorProdutos('carrinho')}</section>
+    <aside class="pdv-ped" data-rolar="ped" aria-label="Pedido">
+      <div class="pdv-cab"><h3>Pedido</h3><span class="conta">${plural(n, 'item', 'itens')}</span></div>
+      ${blocoDestino('carrinho')}
+      <div class="bloco-sheet"><h4>Itens</h4>
+        ${ok ? c.itens.map((it, ix) => itemEditavel(it, `data-alvo="carrinho" data-ix="${ix}"`)).join('') : vazio('cart', 'Nenhum item ainda', '<span>Os produtos que você clicar aparecem aqui</span>')}</div>
+      <label class="campo"><span>Observação do pedido (opcional)</span>
+        <input class="input" data-i="carObs" value="${esc(c.obs)}" placeholder="ex.: para viagem"></label>
+      <div class="pdv-rodape">
+        <div class="total-linha grande"><span>Total</span><span>${brl(total)}</span></div>
+        <button class="btn marca gg bloco" data-a="enviarPedido" ${ok ? '' : 'disabled'}>${svg('chef')}Enviar para a cozinha</button>
+        ${tem('admin', 'caixa') ? `<button class="btn suave bloco" data-a="enviarPedido" data-receber="1" ${ok ? '' : 'disabled'}>Enviar e receber agora</button>` : ''}
+      </div>
+    </aside></div>`;
+}
 A.juntar = () => { S.juntar = true; S.sel.clear(); render(); };
 A.sairJuntar = () => { S.juntar = false; S.sel.clear(); render(); };
 A.marcar = d => {
