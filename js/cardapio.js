@@ -68,15 +68,15 @@ export function cardapio(uid) {
     // Sucos e caldo de cana
     p('Sucos e caldo de cana', 'Caldo de Cana', 5, '🧃', 'caldo', [tamanho(5)]),
     p('Sucos e caldo de cana', 'Suco de Laranja', 4, '🍊', 'suco', [tamanho(4)]),
-    p('Sucos e caldo de cana', 'Suco de Laranja com Cacau', 5, '🍊', 'suco-cacau', [tamanho(5)]),
+    p('Sucos e caldo de cana', 'Suco de Laranja C Cacau', 5, '🍊', 'suco-cacau', [tamanho(5)]),
 
     // Refrigerantes
-    p('Refrigerantes', 'Coca-Cola 1 Litro', 8, '🥤', 'coca'),
-    p('Refrigerantes', 'Pepsi 1 Litro', 7, '🥤', 'pepsi'),
-    p('Refrigerantes', 'Antarctica 1 Litro', 7, '🥤', 'guarana'),
-    p('Refrigerantes', 'Refrigerante 600ml', 6, '🥤', 'refri-600'),
-    p('Refrigerantes', 'Refrigerante Lata 350ml', 3.5, '🥫', 'lata'),
-    p('Refrigerantes', 'Refrigerante Lata 260ml', 3, '🥫', 'lata'),
+    p('Refrigerantes', 'Coca Cola 1L', 8, '🥤', 'coca'),
+    p('Refrigerantes', 'Pepsi 1L', 7, '🥤', 'pepsi'),
+    p('Refrigerantes', 'Antarctica 1L', 7, '🥤', 'guarana'),
+    p('Refrigerantes', 'Refrig 600ml', 6, '🥤', 'refri-600'),
+    p('Refrigerantes', 'Refrig LT 350ml', 3.5, '🥫', 'lata'),
+    p('Refrigerantes', 'Refrig LT 250ml', 3, '🥫', 'lata'),
     p('Refrigerantes', 'Tubaína', 4, '🥤', 'tubaina'),
 
     // Água

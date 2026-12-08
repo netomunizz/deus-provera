@@ -9,3 +9,4 @@ node_modules/
 # ferramentas de desenvolvimento (não fazem parte do site)
 .impeccable/
 PRODUCT.md
+video-demo/
