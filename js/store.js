@@ -35,7 +35,21 @@ export function dadosIniciais() {
     ],
     produtos: cardapio(uid).map(p => ({ ...p, created_at: agora })),
     clientes: [], caixas: [], pedidos: [],
+
   };
+}
+// favoritos de partida: itens que mais saem, já montados
+export function favoritosIniciais(produtos) {
+  const acha = n => produtos.find(p => p.nome === n);
+  const esc = (p, escolhas) => p.grupos.map(g => g.tipo === 'retirar' ? [] : Math.max(0, g.opcoes.findIndex(o => o.nome === escolhas[g.nome])));
+  const lista = [
+    ['Acarajé Tradicional', { Servir: 'No prato', Pimenta: 'Sem pimenta' }],
+    ['Acarajé Especial', { Servir: 'No prato', Pimenta: 'Sem pimenta' }],
+    ['Caldo de Cana', { Tamanho: 'Copo 500ml' }],
+    ['Coca Cola 1L', {}],
+  ];
+  let ordem = 0;
+  return lista.map(([n, e]) => { const p = acha(n); return p && { id: uid(), produto_id: p.id, escolhas: esc(p, e), ordem: ++ordem, created_at: new Date().toISOString() }; }).filter(Boolean);
 }
 
 const DEFAULTS = {
@@ -43,12 +57,14 @@ const DEFAULTS = {
   produtos: { grupos: [], ativo: true, ordem: 0, demo: false, emoji: '🍽️', imagem_url: null, categoria: '', reajuste_preco: null, reajuste_em: null },
   clientes: { demo: false },
   caixas: { troco_inicial: 0 },
+  favoritos: { escolhas: [], ordem: 0 },
 };
-const TABELAS = ['produtos', 'clientes', 'caixas', 'pedidos'];
+const TABELAS = ['produtos', 'clientes', 'caixas', 'pedidos', 'favoritos'];
 const tab = t => { if (!TABELAS.includes(t)) throw new Error('Tabela inválida'); return t; };
 
 // salvar(tabela) é chamado depois de cada alteração
 export function criarStore(D, salvar) {
+  if (!Array.isArray(D.favoritos)) D.favoritos = favoritosIniciais(D.produtos || []);
   function inserirPedido(row) {
     const r = { ...DEFAULTS.pedidos, id: uid(), criado_em: new Date().toISOString(), ...row };
     r.dia = hojeStr(new Date(r.criado_em));
@@ -93,6 +109,7 @@ export function criarStore(D, salvar) {
       if (t === 'caixas') return clone([...D.caixas].sort((a, b) => b.aberto_em.localeCompare(a.aberto_em)).slice(0, 30));
       if (t === 'produtos') return clone([...D.produtos].sort((a, b) => (a.ordem || 0) - (b.ordem || 0) || a.nome.localeCompare(b.nome)));
       if (t === 'clientes') return clone([...D.clientes].sort((a, b) => a.nome.localeCompare(b.nome)));
+      if (t === 'favoritos') return clone([...D.favoritos].sort((a, b) => (a.ordem || 0) - (b.ordem || 0)));
       return clone(D[t]);
     },
     pedidosRecentes() {

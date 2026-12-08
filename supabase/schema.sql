@@ -253,12 +253,30 @@ create policy produtos_img_del on storage.objects for delete to authenticated
   using (bucket_id = 'produtos' and public.meu_papel() in ('admin','caixa'));
 
 -- ---------------------------------------------------------------------
+--  Favoritos: itens já montados (produto + opções), um toque e lança
+-- ---------------------------------------------------------------------
+create table if not exists public.favoritos (
+  id uuid primary key default gen_random_uuid(),
+  produto_id uuid not null references public.produtos(id) on delete cascade,
+  escolhas jsonb not null default '[]',
+  ordem int not null default 0,
+  created_at timestamptz not null default now()
+);
+alter table public.favoritos enable row level security;
+drop policy if exists favoritos_sel on public.favoritos;
+create policy favoritos_sel on public.favoritos for select to authenticated
+  using (public.meu_papel() is not null);
+drop policy if exists favoritos_all on public.favoritos;
+create policy favoritos_all on public.favoritos for all to authenticated
+  using (public.meu_papel() in ('admin','caixa')) with check (public.meu_papel() in ('admin','caixa'));
+
+-- ---------------------------------------------------------------------
 --  Tempo real (cozinha e caixa atualizam sozinhos)
 -- ---------------------------------------------------------------------
 do $$
 declare t text;
 begin
-  foreach t in array array['pedidos','produtos','clientes','caixas','profiles'] loop
+  foreach t in array array['pedidos','produtos','clientes','caixas','profiles','favoritos'] loop
     if not exists (
       select 1 from pg_publication_tables
        where pubname = 'supabase_realtime' and schemaname = 'public' and tablename = t

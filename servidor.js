@@ -113,7 +113,7 @@ function autorizar(eu, fn, args) {
   if (SO_ADMIN.has(fn) && !admin) return 'Sem permissão';
   if (!['insert', 'update', 'remove'].includes(fn)) return null;
   const t = args[0];
-  if (['produtos', 'caixas'].includes(t) && !admin) return 'Sem permissão';
+  if (['produtos', 'caixas', 'favoritos'].includes(t) && !admin) return 'Sem permissão';
   if (admin) return null;
   if (fn === 'remove') return 'Só o Administrador pode apagar';
   if (t === 'pedidos') {

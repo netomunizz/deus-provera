@@ -243,12 +243,18 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .grupo-titulo { grid-column: 1 / -1; margin: 14px 4px 2px; font-size: 15px; font-weight: 700; color: var(--tinta-2); }
 .grupo-titulo:first-child { margin-top: 0; }
 .prato {
-  display: flex; align-items: center; gap: 14px; width: 100%; text-align: left; cursor: pointer;
-  padding: 10px; border-radius: var(--r-3);
+  display: flex; align-items: center; gap: 10px; width: 100%; text-align: left;
+  padding: 10px 10px 10px 10px; border-radius: var(--r-3);
   background: var(--sup); border: 1px solid var(--linha); box-shadow: var(--sombra-1); color: var(--tinta);
   transition: transform .12s cubic-bezier(.2, .8, .2, 1), border-color .15s;
 }
-.prato:active { transform: scale(.985); }
+.prato-toque {
+  flex: 1; min-width: 0; display: flex; align-items: center; gap: 14px; padding: 0; margin: 0;
+  border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer;
+  border-radius: var(--r-2); transition: transform .12s cubic-bezier(.2, .8, .2, 1);
+}
+.prato-toque:active { transform: scale(.985); }
+.prato-toque:focus-visible, .prato .mais:focus-visible { outline: 3px solid color-mix(in srgb, var(--marca) 55%, transparent); outline-offset: 2px; }
 .prato.tem { border-color: color-mix(in srgb, var(--marca) 55%, var(--linha)); }
 .prato .foto { position: relative; width: 68px; height: 68px; flex: none; border-radius: var(--r-2); overflow: hidden; background: var(--sup-2); }
 .prato .foto img { width: 100%; height: 100%; object-fit: cover; display: block; }
@@ -264,9 +270,31 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .prato .det { font-size: 14px; color: var(--tinta-2); margin-top: 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .prato .valor { font-weight: 700; font-size: 16.5px; margin-top: 4px; }
 .prato .mais {
-  width: 48px; height: 48px; flex: none; border-radius: 50%; display: grid; place-items: center;
+  width: 48px; height: 48px; flex: none; border-radius: 50%; display: grid; place-items: center; border: 0; padding: 0; cursor: pointer;
   background: var(--marca); color: var(--sobre-marca); box-shadow: 0 6px 14px -6px color-mix(in srgb, var(--marca) 80%, transparent);
 }
+
+.prato .mais:active { transform: scale(.94); }
+.passo.no-card { border-color: color-mix(in srgb, var(--marca) 45%, var(--linha)); background: var(--marca-suave, var(--sup-2)); }
+.passo.no-card button { width: 40px; height: 44px; }
+.passo.no-card button:last-child { background: var(--marca); color: var(--sobre-marca); width: 44px; }
+.passo.no-card .v { min-width: 22px; color: var(--marca); }
+.prato .estrela {
+  position: absolute; right: 4px; bottom: 4px; width: 24px; height: 24px; border-radius: 50%;
+  display: grid; place-items: center; background: var(--sol, #f4c20d); color: #4a2511; box-shadow: 0 2px 6px rgba(0,0,0,.25);
+}
+.prato .estrela .ico { width: 14px; height: 14px; vertical-align: 0; fill: currentColor; }
+.btn-fav { margin-top: 10px; }
+.btn-fav.on { color: var(--tinta); border-color: color-mix(in srgb, var(--sol, #f4c20d) 70%, transparent); background: var(--sol-suave); }
+.btn-fav.on .ico, .pilula-btn .ico.p { fill: currentColor; color: var(--sol); margin-right: 4px; }
+.fav-linha { cursor: default; }
+.fav-acoes { display: flex; gap: 6px; flex: none; }
+.fav-acoes .btn-topo { width: 44px; }
+.fav-acoes .btn-topo:disabled { opacity: .35; cursor: default; }
+.btn-topo.perigo { color: var(--perigo); border-color: color-mix(in srgb, var(--perigo) 30%, var(--linha)); }
+.ico.sobe { transform: rotate(-90deg); }
+.ico.desce { transform: rotate(90deg); }
+@media (max-width: 420px) { .fav-acoes { gap: 4px; } .fav-acoes .btn-topo { width: 40px; min-width: 40px; } }
 
 /* barra de ação flutuante (carrinho, seleção do caixa) */
 .barra-acao {

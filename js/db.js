@@ -178,6 +178,7 @@ async function criarNuvem() {
       let q = sb.from(tabela).select('*');
       if (tabela === 'caixas') q = q.order('aberto_em', { ascending: false }).limit(30);
       if (tabela === 'produtos') q = q.order('ordem').order('nome');
+      if (tabela === 'favoritos') q = q.order('ordem').order('created_at');
       if (tabela === 'clientes') q = q.order('nome');
       return ok(await q);
     },

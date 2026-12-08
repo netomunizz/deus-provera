@@ -59,7 +59,7 @@ const botaoTema = (cls = 'btn-topo so-icone') =>
 // ---------- estado ----------
 const S = {
   me: null, view: '', semAdmin: false,
-  produtos: [], clientes: [], caixas: [], pedidos: [], pedidosCaixa: [], usuarios: [],
+  produtos: [], clientes: [], caixas: [], pedidos: [], pedidosCaixa: [], usuarios: [], favoritos: [], cat: '',
   carrinho: novoCarrinho(),
   filtroPedidos: 'abertas', cadTab: 'produtos', buscaCli: '',
   rel: { periodo: 'hoje', ini: hojeStr(), fim: hojeStr(), dados: null, carregando: false },
@@ -181,6 +181,7 @@ async function carregar(t = '*') {
   const jobs = [];
   if (tudo || t === 'produtos') jobs.push(db.list('produtos').then(r => (S.produtos = r.map(precoVigente))));
   if (tudo || t === 'clientes') jobs.push(db.list('clientes').then(r => (S.clientes = r)));
+  if (tudo || t === 'favoritos') jobs.push(db.list('favoritos').then(r => (S.favoritos = r)).catch(() => (S.favoritos = [])));
   if (tudo || t === 'caixas') jobs.push(db.list('caixas').then(r => (S.caixas = r)));
   if (tudo || t === 'pedidos') jobs.push(db.pedidosRecentes().then(r => { avisarNovos(r); S.pedidos = r; }));
   if ((tudo || t === 'profiles') && tem('admin', 'caixa')) jobs.push(db.listUsuarios().then(r => (S.usuarios = r)));
@@ -438,17 +439,23 @@ function qtdDe(alvo) {
   const q = {}; itens.forEach(i => (q[i.produto_id] = (q[i.produto_id] || 0) + i.qtd)); return q;
 }
 function seletorProdutos(alvo) {
-  const cats = ['Todos', ...categorias()];
-  if (!cats.includes(S.cat)) S.cat = 'Todos';
+  const temFav = favs().length > 0;
+  const cats = [...(temFav ? ['Favoritos'] : []), 'Todos', ...categorias()];
+  if (!cats.includes(S.cat)) S.cat = temFav ? 'Favoritos' : 'Todos';
   const buscando = !!semAcento(S.buscaProd);
   return `<div class="fixa-prod">
       <label class="busca">${svg('search')}<input class="input" type="search" data-i="buscaProd" data-alvo="${esc(alvo)}" value="${esc(S.buscaProd || '')}" placeholder="Buscar produto" autocomplete="off" aria-label="Buscar produto"></label>
-      <div class="pilulas" role="tablist">${cats.map(c => { const on = !buscando && c === S.cat; return `<button class="pilula-btn ${on ? 'sel' : ''}" role="tab" aria-selected="${on}" data-a="cat" data-c="${esc(c)}">${esc(c)}</button>`; }).join('')}</div></div>
+      <div class="pilulas" role="tablist">${cats.map(c => { const on = !buscando && c === S.cat; return `<button class="pilula-btn ${on ? 'sel' : ''}" role="tab" aria-selected="${on}" data-a="cat" data-c="${esc(c)}">${c === 'Favoritos' ? svg('star', 'p') : ''}${esc(c)}</button>`; }).join('')}</div></div>
     <div class="cardapio lista-prod">${listaProdutos(alvo)}</div>`;
 }
 function listaProdutos(alvo) {
   const q = qtdDe(alvo), t = semAcento(S.buscaProd);
   let lista = S.produtos.filter(p => p.ativo);
+  if (!t && S.cat === 'Favoritos') {
+    const fs = favs();
+    return fs.length ? fs.map(x => cardFav(x.f, x.p, alvo)).join('')
+      : `<div style="grid-column:1/-1">${vazio('star', 'Nenhum favorito ainda', 'Monte um item e toque em Salvar como favorito.')}</div>`;
+  }
   if (t) lista = lista.filter(p => semAcento(p.nome + ' ' + (p.categoria || '')).includes(t));
   else if (S.cat !== 'Todos') lista = lista.filter(p => (p.categoria || 'Outros') === S.cat);
   if (!lista.length) return `<div style="grid-column:1/-1">${vazio('search', 'Nenhum produto encontrado', 'Confira o nome ou toque em Todos.')}</div>`;
@@ -464,11 +471,59 @@ I.buscaProd = (d, el) => {
 };
 function cardProduto(p, alvo, qtd) {
   const det = p.grupos?.length ? p.grupos.map(g => g.tipo === 'retirar' ? g.opcoes.map(o => o.nome).join(', ') : g.nome).join(' · ') : '';
-  return `<button class="prato ${qtd ? 'tem' : ''}" data-a="addProd" data-id="${p.id}" data-alvo="${alvo}" aria-label="Adicionar ${esc(p.nome)}">
-    <span class="foto">${fotoProd(p)}${qtd ? `<span class="qtd">${qtd}</span>` : ''}</span>
-    <span class="info"><span class="nome">${esc(p.nome)}</span>${det ? `<span class="det">${esc(det)}</span>` : ''}<span class="valor">${brl(p.preco)}</span></span>
-    <span class="mais">${svg('plus')}</span></button>`;
+  const add = `data-a="addProd" data-id="${p.id}" data-alvo="${alvo}"`;
+  return `<div class="prato ${qtd ? 'tem' : ''}">
+    <button class="prato-toque" ${add} aria-label="Adicionar ${esc(p.nome)}">
+      <span class="foto">${fotoProd(p)}</span>
+      <span class="info"><span class="nome">${esc(p.nome)}</span>${det ? `<span class="det">${esc(det)}</span>` : ''}<span class="valor">${brl(p.preco)}</span></span></button>
+    ${controleQtd(qtd, add, `data-a="menosProd" data-id="${p.id}" data-alvo="${alvo}"`, p.nome)}</div>`;
 }
+// sem nada lançado: botão +. Já lançado: − quantidade +
+const controleQtd = (qtd, add, menos, nome) => qtd
+  ? `<div class="passo no-card" role="group" aria-label="${esc(nome)}: ${qtd} no pedido">
+      <button ${menos} aria-label="Tirar um">${svg('minus')}</button><span class="v">${qtd}</span>
+      <button ${add} aria-label="Pôr mais um">${svg('plus')}</button></div>`
+  : `<button class="mais" ${add} aria-label="Adicionar ${esc(nome)}">${svg('plus')}</button>`;
+
+// ---------- favoritos: itens já montados, um toque e lança ----------
+const itensDe = alvo => alvo === 'carrinho' ? S.carrinho.itens : (pedido(alvo)?.itens || []);
+const mesmasOpcoes = (a, b) => JSON.stringify(a || []) === JSON.stringify(b || []);
+function favValido(f, p) {
+  const e = f.escolhas || [], gs = p.grupos || [];
+  return e.length === gs.length && gs.every((g, gi) => g.tipo === 'retirar'
+    ? Array.isArray(e[gi]) && e[gi].every(oi => g.opcoes[oi]) : Number.isInteger(e[gi]) && !!g.opcoes[e[gi]]);
+}
+const favs = () => S.favoritos.map(f => ({ f, p: S.produtos.find(x => x.id === f.produto_id && x.ativo) }))
+  .filter(x => x.p && favValido(x.f, x.p));
+const favOpcoes = (f, p) => opcoesEscolhidas({ p, esc: f.escolhas || [] });
+const favPreco = (f, p) => r2(p.preco + favOpcoes(f, p).reduce((s, o) => s + (o.extra || 0), 0));
+const favExiste = (pid, esc) => S.favoritos.find(f => f.produto_id === pid && mesmasOpcoes(f.escolhas, esc));
+function cardFav(f, p, alvo) {
+  const ops = favOpcoes(f, p);
+  const qtd = itensDe(alvo).filter(i => i.produto_id === p.id && mesmasOpcoes(i.opcoes, ops)).reduce((s, i) => s + i.qtd, 0);
+  const add = `data-a="addFav" data-f="${f.id}" data-alvo="${alvo}"`;
+  return `<div class="prato fav ${qtd ? 'tem' : ''}">
+    <button class="prato-toque" ${add} aria-label="Lançar ${esc(p.nome)}">
+      <span class="foto">${fotoProd(p)}<span class="estrela">${svg('star', 'p')}</span></span>
+      <span class="info"><span class="nome">${esc(p.nome)}</span>${ops.length ? `<span class="det">${esc(ops.map(o => o.nome).join(' · '))}</span>` : ''}<span class="valor">${brl(favPreco(f, p))}</span></span></button>
+    ${controleQtd(qtd, add, `data-a="menosFav" data-f="${f.id}" data-alvo="${alvo}"`, p.nome)}</div>`;
+}
+A.addFav = async d => {
+  const f = S.favoritos.find(x => x.id === d.f), p = f && S.produtos.find(x => x.id === f.produto_id);
+  if (!p || !favValido(f, p)) return toast('Esse favorito mudou. Confira em Cadastros.', true);
+  await addItem(d.alvo, novoItem(p, favOpcoes(f, p), 1, ''));
+};
+// tira um do último item igual que foi lançado
+function tirarUm(alvo, igual) {
+  const itens = itensDe(alvo);
+  for (let ix = itens.length - 1; ix >= 0; ix--) if (igual(itens[ix])) return A.itemQtd({ alvo, ix, d: -1 });
+}
+A.menosProd = d => tirarUm(d.alvo, i => i.produto_id === d.id);
+A.menosFav = d => {
+  const f = S.favoritos.find(x => x.id === d.f), p = f && S.produtos.find(x => x.id === f.produto_id); if (!p) return;
+  const ops = favOpcoes(f, p);
+  return tirarUm(d.alvo, i => i.produto_id === p.id && mesmasOpcoes(i.opcoes, ops));
+};
 A.cat = (d, el) => {
   S.cat = d.c; S.buscaProd = '';
   if (el.closest('.sheet')) repintarTopo(); else render();
@@ -554,10 +609,13 @@ function sheetOpcoes() {
         ${g.opcoes.map((op, oi) => `<button class="opcao ${o.esc[gi] === oi ? 'sel' : ''}" data-a="opEsc" data-g="${gi}" data-o="${oi}" aria-pressed="${o.esc[gi] === oi}">
           ${esc(op.nome)}${op.extra ? ` <small>+${brl(op.extra)}</small>` : ''}</button>`).join('')}
       </div></div>`).join('')}
-    <div class="bloco-sheet"><h4>Quantidade</h4>${passo('opQtd', o.qtd)}</div>
+    ${o.modo === 'fav' ? '' : `<div class="bloco-sheet"><h4>Quantidade</h4>${passo('opQtd', o.qtd)}</div>
     <label class="campo"><span>Observação (opcional)</span>
-      <input class="input" data-i="opObs" value="${esc(o.obs)}" placeholder="ex.: bem quente"></label>
-    <div class="rodape-sheet"><button class="btn marca gg bloco" data-a="opAdd">Adicionar · ${brl(preco * o.qtd)}</button></div>`;
+      <input class="input" data-i="opObs" value="${esc(o.obs)}" placeholder="ex.: bem quente"></label>`}
+    <div class="rodape-sheet">${o.modo === 'fav'
+      ? `<button class="btn marca gg bloco" data-a="opSalvarFav" ${favExiste(p.id, o.esc) ? 'disabled' : ''}>${svg('star', 'p')}${favExiste(p.id, o.esc) ? 'Já está nos favoritos' : `Salvar favorito · ${brl(preco)}`}</button>`
+      : `<button class="btn marca gg bloco" data-a="opAdd">Adicionar · ${brl(preco * o.qtd)}</button>
+        ${tem('admin', 'caixa') ? `<button class="btn fantasma bloco btn-fav ${favExiste(p.id, o.esc) ? 'on' : ''}" data-a="opFav" aria-pressed="${!!favExiste(p.id, o.esc)}">${svg('star', 'p')}${favExiste(p.id, o.esc) ? 'Está nos favoritos' : 'Salvar como favorito'}</button>` : ''}`}</div>`;
 }
 const passo = (acao, v, attrs = '') => `<div class="passo">
   <button data-a="${acao}" data-d="-1" ${attrs} aria-label="Menos">${svg('minus')}</button><span class="v">${v}</span>
@@ -570,6 +628,22 @@ A.opTirar = d => {
 };
 A.opQtd = d => { S.op.qtd = Math.max(1, S.op.qtd + +d.d); repintarTopo(); };
 I.opObs = (d, el) => { S.op.obs = el.value; };
+async function novoFavorito(produto_id, escolhas) {
+  const ordem = S.favoritos.reduce((m, f) => Math.max(m, f.ordem || 0), 0) + 1;
+  await db.insert('favoritos', { produto_id, escolhas: clone(escolhas), ordem });
+  await carregar('favoritos');
+}
+A.opFav = async (d, el) => {
+  const o = S.op, ja = favExiste(o.p.id, o.esc);
+  el.disabled = true;
+  if (ja) { if (!confirm('Tirar este item dos favoritos?')) { el.disabled = false; return; } await db.remove('favoritos', ja.id); await carregar('favoritos'); toast('Tirado dos favoritos'); }
+  else { await novoFavorito(o.p.id, o.esc); toast('Salvo nos favoritos'); }
+  repintarTopo(); repintarDinamicas();
+};
+A.opSalvarFav = async (d, el) => {
+  el.disabled = true; await novoFavorito(S.op.p.id, S.op.esc);
+  await fecharTodas(); render(); toast('Favorito salvo');
+};
 A.opAdd = async () => {
   const o = S.op;
   const item = novoItem(o.p, opcoesEscolhidas(o), o.qtd, o.obs.trim());
@@ -784,13 +858,13 @@ function sheetComanda() {
       </div>
     </div>`;
 }
-A.addNaComanda = d => abrirSheet(() => {
+A.addNaComanda = d => { S.cat = ''; S.buscaProd = ''; abrirSheet(() => {
   const p = pedido(d.id);
   const q = {}; p.itens.forEach(i => (q[i.produto_id] = (q[i.produto_id] || 0) + i.qtd));
   return `${cab(`Pôr em ${titulo(p)}`, `Total agora ${brl(p.subtotal)}`)}
     ${seletorProdutos(p.id)}
     <div class="rodape-sheet"><button class="btn sol gg bloco" data-a="fechar">${svg('check')}Pronto</button></div>`;
-}, { dinamica: true });
+}, { dinamica: true }); };
 
 A.mudarDestino = d => {
   const p = pedido(d.id);
@@ -981,7 +1055,7 @@ VIEWS.caixa = () => {
       }).join('')}</div>` : ''}`;
 };
 // lançar uma comanda sem sair da tela do caixa
-A.novaComanda = () => abrirSheet(() => {
+A.novaComanda = () => { S.cat = ''; S.buscaProd = ''; abrirSheet(() => {
   if (document.body.classList.contains('pc')) return telaPdv();
   const c = S.carrinho;
   const q = {}; c.itens.forEach(i => (q[i.produto_id] = (q[i.produto_id] || 0) + i.qtd));
@@ -991,7 +1065,7 @@ A.novaComanda = () => abrirSheet(() => {
     <div class="rodape-sheet">
       <button class="btn sol gg bloco" data-a="revisar" ${n ? '' : 'disabled'}>${n ? `Continuar · ${brl(soma(c.itens))}` : 'Escolha os produtos'}${n ? svg('chevron', 'p') : ''}</button>
     </div>`;
-}, { dinamica: true });
+}, { dinamica: true }); };
 function telaPdv() {
   const c = S.carrinho, total = soma(c.itens), ok = c.itens.length > 0;
   const n = c.itens.reduce((s, i) => s + i.qtd, 0);
@@ -1344,13 +1418,56 @@ C.relFim = (d, el) => { S.rel.fim = el.value; carregarRelatorio(); };
 //  Tela: Cadastros
 // ============================================================
 VIEWS.cadastros = () => {
-  const T = { produtos: 'Produtos', clientes: 'Clientes', usuarios: 'Usuários', sistema: 'Sistema' };
+  const T = { produtos: 'Produtos', favoritos: 'Favoritos', clientes: 'Clientes', usuarios: 'Usuários', sistema: 'Sistema' };
   return `<div class="cabeca"><h2>Cadastros</h2></div>
     <div class="pilulas">${Object.entries(T).map(([k, n]) => `<button class="pilula-btn ${S.cadTab === k ? 'sel' : ''}" data-a="cadTab" data-k="${k}">${n}</button>`).join('')}</div>
     ${CAD[S.cadTab]()}`;
 };
 A.cadTab = async d => { S.cadTab = d.k; if (d.k === 'usuarios') S.usuarios = await db.listUsuarios(); render(); };
 const CAD = {};
+
+// ----- favoritos -----
+CAD.favoritos = () => {
+  const lista = S.favoritos.map(f => ({ f, p: S.produtos.find(x => x.id === f.produto_id) }));
+  return `<p class="muted" style="margin:0 2px 12px">Itens já montados que aparecem primeiro na Nova comanda. Um toque e já lança.</p>
+    <button class="btn marca bloco" data-a="favNovo">${svg('plus', 'p')}Novo favorito</button>
+    ${lista.length ? `<div class="lista-c" style="margin-top:14px">${lista.map(({ f, p }, i) => {
+      const ok = p && p.ativo && favValido(f, p);
+      return `<div class="linha-c fav-linha">
+        <span class="mini">${p ? fotoProd(p) : svg('alert')}</span>
+        <span class="meio"><b>${p ? esc(p.nome) : 'Produto apagado'}</b><span>${ok ? (favOpcoes(f, p).map(o => esc(o.nome)).join(' · ') || 'Sem opções') + ' · ' + brl(favPreco(f, p)) : 'O produto mudou. Apague e monte de novo.'}</span></span>
+        <span class="fav-acoes">
+          <button class="btn-topo so-icone" data-a="favMover" data-id="${f.id}" data-d="-1" ${i === 0 ? 'disabled' : ''} aria-label="Subir">${svg('chevron', 'p sobe')}</button>
+          <button class="btn-topo so-icone" data-a="favMover" data-id="${f.id}" data-d="1" ${i === lista.length - 1 ? 'disabled' : ''} aria-label="Descer">${svg('chevron', 'p desce')}</button>
+          <button class="btn-topo so-icone perigo" data-a="favApagar" data-id="${f.id}" aria-label="Apagar favorito">${svg('trash', 'p')}</button></span></div>`;
+    }).join('')}</div>` : `<div style="margin-top:14px">${vazio('star', 'Nenhum favorito ainda')}</div>`}`;
+};
+A.favNovo = () => abrirSheet(() => `${cab('Novo favorito', 'Escolha o produto')}
+  <div class="lista-c">${S.produtos.filter(p => p.ativo).map(p => `<button class="linha-c" data-a="favEscolher" data-id="${p.id}">
+    <span class="mini">${fotoProd(p)}</span><span class="meio"><b>${esc(p.nome)}</b><span>${p.grupos?.length ? 'Escolher as opções' : 'Sem opções'}</span></span>
+    <span class="fim">${brl(p.preco)}</span></button>`).join('')}</div>`);
+A.favEscolher = async d => {
+  const p = S.produtos.find(x => x.id === d.id); if (!p) return;
+  if (!p.grupos?.length) {
+    if (favExiste(p.id, [])) return toast('Esse já está nos favoritos');
+    await novoFavorito(p.id, []); await fecharTodas(); render(); return toast('Favorito salvo');
+  }
+  const padrao = g => { if (g.tipo === 'retirar') return []; const i = /pimenta/i.test(g.nome) ? g.opcoes.findIndex(o => /^sem\b/i.test(o.nome)) : -1; return i >= 0 ? i : 0; };
+  S.op = { p, alvo: null, esc: p.grupos.map(padrao), qtd: 1, obs: '', modo: 'fav' };
+  abrirSheet(sheetOpcoes);
+};
+A.favMover = async (d, el) => {
+  const l = [...S.favoritos], i = l.findIndex(f => f.id === d.id), j = i + +d.d;
+  if (i < 0 || j < 0 || j >= l.length) return;
+  el.disabled = true;
+  [l[i], l[j]] = [l[j], l[i]];
+  await Promise.all(l.map((f, k) => (f.ordem !== k + 1 ? db.update('favoritos', f.id, { ordem: k + 1 }) : null)));
+  await carregar('favoritos'); render();
+};
+A.favApagar = async d => {
+  if (!confirm('Apagar este favorito? O produto continua no cardápio.')) return;
+  await db.remove('favoritos', d.id); await carregar('favoritos'); render(); toast('Favorito apagado');
+};
 
 // ----- produtos -----
 CAD.produtos = () => {

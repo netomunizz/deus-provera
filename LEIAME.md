@@ -141,3 +141,11 @@ Num computador ou notebook aparece no alto o botão **Mobile / PC**.
 - **Mobile:** o sistema fica com cara de celular, no meio da tela.
 
 A escolha fica guardada naquele computador. No celular o botão não aparece: lá é sempre a versão Mobile.
+
+## Favoritos (itens já montados)
+
+- Na **Nova comanda** a primeira aba é **Favoritos**: itens que já vêm montados (ex.: Acarajé no prato, sem pimenta). Um toque e já entra no pedido.
+- Depois que o item está no pedido, o **+** do card vira **− quantidade +**, para tirar ou pôr mais sem confusão.
+- Para criar: em **Montar item**, escolha as opções e toque em **Salvar como favorito** (Administrador e Caixa). Ou vá em **Cadastros > Favoritos > Novo favorito**.
+- Em **Cadastros > Favoritos** dá para mudar a ordem (setas) e apagar.
+- Na nuvem (Supabase), rode de novo o `supabase/schema.sql` se a tabela `favoritos` ainda não existir.
