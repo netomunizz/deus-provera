@@ -167,7 +167,30 @@ A escolha fica guardada naquele computador. No celular o botão não aparece: l�
 - Não deu tempo? Deixe em branco e confira depois: em **Caixas anteriores**, abra o caixa e toque em **Conferir agora** (ou **Refazer conferência**). A lista mostra *falta conferir*, *conferido* ou *com diferença*.
 - Ao abrir ou fechar o caixa, comandas **já pagas** que ainda estavam na cozinha saem da fila sozinhas.
 
+## Mexer num caixa já fechado
+
+Em **Caixa > Caixas anteriores**, toque no caixa:
+
+- **Vendas deste caixa**: cada venda tem **Editar**. Dá para trocar a forma de pagamento (os botões *Tudo no Pix*, *Tudo no Dinheiro*... resolvem num toque), dividir entre formas, mudar o desconto ou **Desfazer venda** (a comanda volta para as abertas). O resumo e a conferência se refazem sozinhos.
+- **Editar caixa**: troco inicial e observação.
+- **Reabrir caixa**: volta a receber vendas (só se não tiver outro aberto). A conferência é apagada e se faz de novo ao fechar.
+- **Gravar caixa**: trava tudo. Ninguém muda mais as vendas nem a conferência. Só o **Administrador** pode **Desgravar**.
+- **Excluir caixa** (só Administrador, e só se não estiver gravado): apaga o caixa **e as vendas dele**, de vez. Serve para limpar os testes.
+- No caixa aberto, a lista **Recebidas neste caixa** também tem **Editar**.
+
+## Resumo de vendas
+
+A tela **Relatórios** abre no **fim de semana** (sábado e domingo), que é quando a lanchonete funciona. Mostra:
+
+- Faturamento, vendas, valor médio e itens vendidos, com a comparação com o fim de semana anterior (▲ subiu, ▼ caiu).
+- **Sábado e domingo** lado a lado. Se vendeu em dia de semana, aparece separado embaixo.
+- **Últimos fins de semana**: as 8 últimas semanas em colunas, para ver se está crescendo.
+- **Movimento por hora**: em que hora chegam mais comandas (bom para saber quando reforçar a equipe).
+- Formas de pagamento, mesa e balcão × delivery e os mais vendidos.
+
+Outros períodos: fim de semana passado, últimos 4 fins de semana, este mês, hoje ou datas escolhidas.
+
 ## Vários garçons ao mesmo tempo
 
 - Testado com 4 garçons, caixa e cozinha mexendo juntos (até na mesma comanda): nenhum item se perde e nenhum número de comanda se repete. Se duas pessoas salvam a mesma comanda no mesmo instante, o sistema refaz sozinho a de quem chegou depois.
-- Na nuvem (Supabase), rode de novo o `supabase/schema.sql` para criar a coluna `versao` e a `conferencia` (já foi feito no projeto atual).
+- Na nuvem (Supabase), rode de novo o `supabase/schema.sql` para criar as colunas `versao`, `conferencia`, `gravado_em` e `gravado_por` (já foi feito no projeto atual).

@@ -62,7 +62,7 @@ const S = {
   produtos: [], clientes: [], caixas: [], pedidos: [], pedidosCaixa: [], usuarios: [], favoritos: [], cat: '',
   carrinho: novoCarrinho(),
   filtroPedidos: 'abertas', cadTab: 'produtos', buscaCli: '',
-  rel: { periodo: 'hoje', ini: hojeStr(), fim: hojeStr(), dados: null, carregando: false },
+  rel: { periodo: 'fds', ini: hojeStr(), fim: hojeStr(), dados: null, carregando: false },
   sheets: [], pendente: false, conhecidos: null,
   sel: new Set(), juntar: false, // comandas marcadas no caixa
 };
@@ -1119,6 +1119,7 @@ VIEWS.caixa = () => {
       <div class="lista-c">${pagas.map(p => `<div class="linha-c venda">
         <button class="abrir" data-a="abrirComanda" data-id="${p.id}"><span class="meio"><b>${titulo(p)}</b><span>#${p.numero} · ${hora(p.pago_em)} · ${(p.pagamentos || []).map(x => FORMAS[x.forma][1]).join(' + ')}${p.pagamento_grupo ? ' · junto' : ''}</span></span>
         <span class="fim">${brl(p.total)}</span></button>
+        <button class="btn peq suave" data-a="editarVenda" data-id="${p.id}" aria-label="Editar venda de ${esc(tituloTxt(p))}">${svg('pencil', 'p')}Editar</button>
         <button class="btn peq perigo" data-a="cancelarBaixa" data-id="${p.id}" aria-label="Cancelar venda de ${esc(tituloTxt(p))}">${svg('undo', 'p')}Cancelar</button></div>`).join('')}</div>` : ''}
     ${excluidas.length ? `<h3 class="subtitulo">Excluídas hoje <span class="conta">${excluidas.length}</span></h3>
       <p class="muted pequeno" style="margin:-4px 2px 10px">Toque para ver. Dá para voltar a comanda se foi excluída por engano.</p>
@@ -1184,7 +1185,8 @@ A.resumoCaixa = async () => {
   const cx = caixaAberto(); if (!cx) return;
   const r = resumoCaixa(await db.pedidosDoCaixa(cx.id), cx.troco_inicial);
   abrirSheet(() => `${cab('Caixa aberto', `desde ${dataHora(cx.aberto_em)} · ${esc(cx.aberto_por || '')}`)}${tabelaResumo(r)}
-    <div class="rodape-sheet"><button class="btn suave bloco" data-a="fechar">Voltar</button></div>`);
+    <div class="rodape-sheet"><div class="linha-btns"><button class="btn suave" data-a="fechar">Voltar</button>
+      <button class="btn suave" data-a="editarCaixa" data-id="${cx.id}">${svg('pencil', 'p')}Editar troco</button></div></div>`);
 };
 
 A.abrirCaixa = () => {
@@ -1315,13 +1317,14 @@ F.fecharCaixa = async f => {
   await carregar('caixas'); fecharSheet(); render(); toast('Caixa fechado');
 };
 A.conferirCaixa = d => {
-  const c = S.caixas.find(x => x.id === d.id); if (!c || !c.resumo) return;
-  S.fc = { cx: c, r: c.resumo }; S.cont = {};
+  const c = S.caixas.find(x => x.id === d.id); if (!c || travado(c.id)) return;
+  const r = S.vc?.id === c.id ? resumoCaixa(S.vc.peds, c.troco_inicial) : c.resumo; if (!r) return;
+  S.fc = { cx: c, r }; S.cont = {};
   const val = Object.fromEntries(Object.entries(c.conferencia?.itens || {}).map(([k, x]) => [k, x.conferido]));
   if (val.dinheiro == null && c.dinheiro_contado != null) val.dinheiro = c.dinheiro_contado;
   abrirSheet(() => `${cab('Conferir caixa', `${dataHora(c.aberto_em)} até ${dataHora(c.fechado_em)}`)}
-    ${tabelaResumo(c.resumo)}
-    <form data-f="conferirCaixa" style="margin-top:16px">${blocoConferencia(c.resumo, val)}
+    ${tabelaResumo(r)}
+    <form data-f="conferirCaixa" style="margin-top:16px">${blocoConferencia(r, val)}
       <button class="btn marca gg bloco" type="submit">${svg('check')}Salvar conferência</button></form>`);
 };
 F.conferirCaixa = async f => {
@@ -1329,7 +1332,7 @@ F.conferirCaixa = async f => {
   const conf = lerConferencia(f, r);
   if (!conf) { toast('Ponha pelo menos um valor conferido', true); return; }
   await db.update('caixas', cx.id, { conferencia: conf, dinheiro_contado: conf.itens.dinheiro ? conf.itens.dinheiro.conferido : cx.dinheiro_contado ?? null });
-  await carregar('caixas'); await fecharTodas(); render(); toast('Conferência salva');
+  await carregar('caixas'); await refazerResumo(cx.id); await fecharTodas(); render(); toast('Conferência salva');
 };
 function tabelaConferencia(c) {
   const it = c.conferencia?.itens || (c.dinheiro_contado != null ? { dinheiro: { esperado: c.resumo?.esperado_dinheiro || 0, conferido: c.dinheiro_contado } } : null);
@@ -1345,14 +1348,183 @@ const situacaoConf = c => {
   const difs = it ? Object.values(it).map(x => r2(x.conferido - x.esperado)) : [r2(c.dinheiro_contado - (c.resumo?.esperado_dinheiro || 0))];
   return difs.every(x => x === 0) ? 'conferido' : 'com diferença';
 };
-A.verCaixa = d => {
-  const c = S.caixas.find(x => x.id === d.id);
-  abrirSheet(() => `${cab('Resumo do caixa', `${dataHora(c.aberto_em)} até ${dataHora(c.fechado_em)}`)}
+// ---------- caixa fechado: ver, editar, gravar e excluir ----------
+// caixa gravado fica travado: ninguém muda vendas nem conferência até o Administrador desgravar
+const gravado = c => !!c?.gravado_em;
+const caixaDe = id => S.caixas.find(c => c.id === id);
+function travado(caixaId) {
+  const c = caixaDe(caixaId);
+  if (gravado(c)) { toast('Esse caixa está gravado. Desgrave para mudar.', true); return true; }
+  return false;
+}
+// refaz o resumo de um caixa já fechado depois de uma edição (a conferência guarda o que foi contado)
+async function refazerResumo(caixaId) {
+  const c = caixaDe(caixaId); if (!c || !c.fechado_em) return;
+  const resumo = resumoCaixa(await db.pedidosDoCaixa(c.id), c.troco_inicial);
+  const it = c.conferencia?.itens;
+  const conferencia = it ? { ...c.conferencia, itens: Object.fromEntries(Object.entries(it).map(([k, x]) => [k, { ...x, esperado: esperadoConf(resumo, k) }])) } : c.conferencia || null;
+  await db.update('caixas', c.id, { resumo, conferencia });
+  await carregar('caixas');
+}
+// vendas agrupadas: comandas recebidas juntas viram uma venda só
+function vendasDe(peds) {
+  const g = new Map();
+  peds.filter(p => p.pago).forEach(p => { const k = p.pagamento_grupo || p.id; g.set(k, [...(g.get(k) || []), p]); });
+  return [...g.values()].sort((a, b) => (b[0].pago_em || '').localeCompare(a[0].pago_em || ''));
+}
+const formasTxt = ps => [...new Set(ps.flatMap(p => (p.pagamentos || []).map(x => FORMAS[x.forma]?.[1] || x.forma)))].join(' + ') || 'sem pagamento';
+async function atualizarVc() { if (S.vc) S.vc.peds = await db.pedidosDoCaixa(S.vc.id); }
+A.verCaixa = async d => {
+  S.vc = { id: d.id, peds: await db.pedidosDoCaixa(d.id) };
+  abrirSheet(sheetVerCaixa, { dinamica: true });
+};
+function sheetVerCaixa() {
+  const c = caixaDe(S.vc.id);
+  if (!c) return `${cab('Caixa')}${vazio('trash', 'Caixa excluído', '')}`;
+  const pode = tem('admin', 'caixa'), trav = gravado(c), vendas = vendasDe(S.vc.peds);
+  const r = resumoCaixa(S.vc.peds, c.troco_inicial); // sempre das vendas de verdade, já com as edições
+  return `${cab('Resumo do caixa', `${dataHora(c.aberto_em)} até ${c.fechado_em ? dataHora(c.fechado_em) : 'agora'}`)}
     <p class="muted pequeno" style="margin-top:0">Aberto por ${esc(c.aberto_por || '')} · fechado por ${esc(c.fechado_por || '')}</p>
-    ${c.resumo ? tabelaResumo(c.resumo) : ''}
+    ${trav ? `<div class="selo-gravado">${svg('lock', 'p')}<span><b>Caixa gravado</b>por ${esc(c.gravado_por || '')} em ${dataHora(c.gravado_em)}. Nada mais muda.</span></div>` : ''}
+    ${tabelaResumo(r)}
     ${tabelaConferencia(c)}
     ${c.obs ? `<div class="obs" style="margin-top:12px">${svg('note', 'p')}${esc(c.obs)}</div>` : ''}
-    ${c.resumo && tem('admin', 'caixa') ? `<div class="rodape-sheet"><button class="btn ${c.conferencia ? 'suave' : 'marca'} gg bloco" data-a="conferirCaixa" data-id="${c.id}">${svg('check')}${c.conferencia ? 'Refazer conferência' : 'Conferir agora'}</button></div>` : ''}`);
+    <h4 class="subtitulo" style="margin:18px 2px 8px">Vendas deste caixa <span class="conta">${vendas.length}</span></h4>
+    ${vendas.length ? `<div class="lista-c">${vendas.map(g => `<div class="linha-c venda">
+      <span class="abrir"><span class="meio"><b>${g.map(titulo).join(' + ')}</b><span>${g.map(p => '#' + p.numero).join(', ')} · ${hora(g[0].pago_em)} · ${formasTxt(g)}${+g.reduce((s2, p) => s2 + +(p.troco || 0), 0) ? ' · troco ' + brl(g.reduce((s2, p) => s2 + +(p.troco || 0), 0)) : ''}</span></span>
+      <span class="fim">${brl(g.reduce((s2, p) => s2 + +p.total, 0))}</span></span>
+      ${pode && !trav ? `<button class="btn peq suave" data-a="editarVenda" data-id="${g[0].id}" data-cx="${c.id}">${svg('pencil', 'p')}Editar</button>` : ''}</div>`).join('')}</div>`
+      : `<p class="muted pequeno">Nenhuma venda neste caixa.</p>`}
+    ${pode ? `<div class="rodape-sheet acoes-caixa">
+      ${trav ? (tem('admin') ? `<button class="btn suave gg bloco" data-a="desgravarCaixa" data-id="${c.id}">${svg('unlock', 'p')}Desgravar caixa</button>` : `<p class="muted pequeno">Só o Administrador pode desgravar.</p>`)
+      : `<button class="btn ${c.conferencia ? 'suave' : 'marca'} gg bloco" data-a="conferirCaixa" data-id="${c.id}">${svg('check')}${c.conferencia ? 'Refazer conferência' : 'Conferir agora'}</button>
+        <div class="linha-btns">
+          <button class="btn suave" data-a="editarCaixa" data-id="${c.id}">${svg('pencil', 'p')}Editar caixa</button>
+          <button class="btn verde" data-a="gravarCaixa" data-id="${c.id}">${svg('lock', 'p')}Gravar caixa</button></div>
+        <div class="linha-btns">
+          <button class="btn suave" data-a="reabrirCaixa" data-id="${c.id}">${svg('undo', 'p')}Reabrir caixa</button>
+          ${tem('admin') ? `<button class="btn perigo" data-a="excluirCaixa" data-id="${c.id}">${svg('trash', 'p')}Excluir caixa</button>` : ''}</div>`}
+    </div>` : ''}`;
+}
+// troco inicial e observação
+A.editarCaixa = d => {
+  const c = caixaDe(d.id); if (!c || travado(c.id)) return;
+  abrirSheet(() => `${cab('Editar caixa', `${dataHora(c.aberto_em)}${c.fechado_em ? ' até ' + dataHora(c.fechado_em) : ''}`)}
+    <form data-f="editarCaixa" data-id="${c.id}">
+      <label class="campo"><span>Troco que tinha na gaveta ao abrir</span>
+        <input class="input" name="troco" inputmode="decimal" value="${fmtNum(+c.troco_inicial || 0)}"></label>
+      <label class="campo"><span>Observação</span><input class="input" name="obs" value="${esc(c.obs || '')}"></label>
+      <button class="btn marca gg bloco" type="submit">${svg('check')}Salvar</button></form>`);
+};
+F.editarCaixa = async f => {
+  const id = f.dataset.id; if (travado(id)) return;
+  await db.update('caixas', id, { troco_inicial: r2(num(f.troco.value)), obs: f.obs.value.trim() || null });
+  await carregar('caixas'); await refazerResumo(id);
+  fecharSheet(); render(); repintarDinamicas(); toast('Caixa salvo');
+};
+A.gravarCaixa = async d => {
+  const c = caixaDe(d.id); if (!c) return;
+  if (!c.conferencia && !confirm('Esse caixa ainda não foi conferido. Gravar assim mesmo?')) return;
+  if (!confirm('Gravar o caixa? Depois de gravado, ninguém muda as vendas nem a conferência. Só o Administrador pode desgravar.')) return;
+  await db.update('caixas', c.id, { gravado_em: agoraISO(), gravado_por: S.me.nome });
+  await carregar('caixas'); render(); repintarDinamicas(); toast('Caixa gravado');
+};
+A.desgravarCaixa = async d => {
+  if (!tem('admin')) return;
+  if (!confirm('Desgravar o caixa? Ele volta a poder ser editado.')) return;
+  await db.update('caixas', d.id, { gravado_em: null, gravado_por: null });
+  await carregar('caixas'); render(); repintarDinamicas(); toast('Caixa desgravado');
+};
+A.reabrirCaixa = async d => {
+  const c = caixaDe(d.id); if (!c || travado(c.id)) return;
+  await carregar('caixas');
+  if (caixaAberto()) { toast('Já tem um caixa aberto. Feche ele antes de reabrir outro.', true); return; }
+  if (!confirm('Reabrir esse caixa? Ele volta a receber vendas e a conferência feita é apagada (confira de novo ao fechar).')) return;
+  await db.update('caixas', c.id, { fechado_em: null, fechado_por: null, resumo: null, conferencia: null, dinheiro_contado: null });
+  S.vc = null; await carregar(); await fecharTodas(); render(); toast('Caixa aberto de novo');
+};
+A.excluirCaixa = async d => {
+  const c = caixaDe(d.id); if (!c || !tem('admin') || travado(c.id)) return;
+  const peds = await db.pedidosDoCaixa(c.id), n = vendasDe(peds).length;
+  if (!confirm(`Excluir o caixa de ${dataHora(c.aberto_em)}${n ? ` e ${plural(n, 'a venda', 'as ' + n + ' vendas')} dele` : ''}? Apaga de vez, não tem volta.`)) return;
+  for (const p of peds) await db.remove('pedidos', p.id);
+  await db.remove('caixas', c.id);
+  S.vc = null; await carregar(); await fecharTodas(); render(); toast('Caixa excluído');
+};
+
+// ---------- editar uma venda já recebida: formas de pagamento e desconto ----------
+A.editarVenda = async d => {
+  const todos = [...(S.vc?.peds || []), ...S.pedidosCaixa, ...S.pedidos];
+  const p = todos.find(x => x.id === d.id); if (!p) return;
+  if (p.caixa_id && travado(p.caixa_id)) return;
+  const grupo = [...new Map(todos.filter(x => p.pagamento_grupo ? x.pagamento_grupo === p.pagamento_grupo : x.id === p.id).map(x => [x.id, x])).values()];
+  const vals = { dinheiro: 0, pix: 0, credito: 0, debito: 0 };
+  grupo.forEach(x => (x.pagamentos || []).forEach(y => (vals[y.forma] = r2((vals[y.forma] || 0) + +y.valor))));
+  S.ev = { ids: grupo.map(x => x.id), caixa: p.caixa_id, peds: grupo,
+    sub: r2(grupo.reduce((s2, x) => s2 + +x.subtotal, 0)), desc: r2(grupo.reduce((s2, x) => s2 + +(x.desconto || 0), 0)), vals };
+  abrirSheet(sheetEditarVenda);
+};
+function calcEv() {
+  const e = S.ev, desc = r2(Math.min(Math.max(e.desc, 0), e.sub)), total = r2(e.sub - desc);
+  const pago = r2(Object.values(e.vals).reduce((a, b) => a + b, 0));
+  const troco = r2(Math.max(pago - total, 0)), falta = r2(Math.max(total - pago, 0));
+  const erro = falta > 0 ? `Falta ${brl(falta)}` : troco > e.vals.dinheiro + 0.001 ? 'Troco só sai do dinheiro: baixe o Pix ou o cartão' : '';
+  return { desc, total, pago, troco, falta, erro };
+}
+const statusEv = c => c.erro ? `<b class="falta">${c.erro}</b>` : `<b class="ok">${svg('check', 'p')}Fecha certinho${c.troco ? ` · troco ${brl(c.troco)}` : ''}</b>`;
+function sheetEditarVenda() {
+  const e = S.ev, c = calcEv();
+  return `${cab('Editar venda', e.peds.map(tituloTxt).map(esc).join(' + '))}
+    <div class="cartao"><table class="tabela">
+      <tr><td>Valor das comandas</td><td class="n">${brl(e.sub)}</td></tr>
+      <tr><td class="forte">Total a receber</td><td class="n forte" id="ev-total">${brl(c.total)}</td></tr></table></div>
+    <p class="muted pequeno" style="margin:14px 2px 6px">Toque para pôr tudo numa forma só:</p>
+    <div class="ev-rapido">${Object.entries(FORMAS).map(([k, [ic, n]]) => `<button class="btn peq suave" data-a="evTudo" data-k="${k}">${svg(ic, 'p')}Tudo no ${n}</button>`).join('')}</div>
+    <div class="conf" style="margin-top:12px">
+      ${Object.entries(FORMAS).map(([k, [, n]]) => `<div class="conf-linha"><label for="ev-${k}" class="conf-n"><b>${n}</b>${k === 'dinheiro' ? '<small>o que a pessoa entregou</small>' : ''}</label>
+        <input class="input" id="ev-${k}" inputmode="decimal" placeholder="0,00" value="${e.vals[k] ? fmtNum(e.vals[k]) : ''}" data-i="ev" data-k="${k}"></div>`).join('')}
+      <div class="conf-linha"><label for="ev-desc" class="conf-n"><b>Desconto</b><small>em reais</small></label>
+        <input class="input" id="ev-desc" inputmode="decimal" placeholder="0,00" value="${e.desc ? fmtNum(e.desc) : ''}" data-i="ev" data-k="desc"></div>
+    </div>
+    <p class="ev-status" id="ev-status">${statusEv(c)}</p>
+    <div class="rodape-sheet">
+      <button class="btn marca gg bloco" data-a="evSalvar">${svg('check')}Salvar venda</button>
+      <button class="btn perigo bloco" data-a="cancelarBaixa" data-id="${e.ids[0]}">${svg('undo', 'p')}Desfazer venda</button>
+      <p class="muted pequeno" style="margin:0;text-align:center">Desfazer devolve a comanda para as abertas.</p></div>`;
+}
+I.ev = (d, el) => {
+  const v = r2(num(el.value));
+  if (d.k === 'desc') S.ev.desc = v; else S.ev.vals[d.k] = v;
+  const c = calcEv();
+  document.getElementById('ev-total').textContent = brl(c.total);
+  document.getElementById('ev-status').innerHTML = statusEv(c);
+};
+A.evTudo = d => {
+  const c = calcEv();
+  Object.keys(S.ev.vals).forEach(k => (S.ev.vals[k] = k === d.k ? c.total : 0));
+  repintarTopo();
+};
+A.evSalvar = async (d, el) => {
+  const e = S.ev, c = calcEv();
+  if (c.erro) { toast(c.erro, true); return; }
+  if (e.caixa && travado(e.caixa)) return;
+  el.disabled = true;
+  const peds = e.peds;
+  const descs = repartir(c.desc, peds.map(p => +p.subtotal));
+  const totais = peds.map((p, i) => r2(+p.subtotal - descs[i]));
+  const pesos = c.total > 0 ? totais : peds.map(p => +p.subtotal);
+  const pags = Object.entries(e.vals).filter(([, v]) => v > 0).map(([forma, valor]) => ({ forma, valor }));
+  const porForma = pags.map(x => repartir(x.valor, pesos));
+  const trocos = repartir(c.troco, pesos);
+  try {
+    for (let i = 0; i < peds.length; i++) {
+      await salvarPedido(peds[i].id, { desconto: descs[i], total: totais[i], troco: trocos[i],
+        pagamentos: pags.map((x, j) => ({ forma: x.forma, valor: porForma[j][i] })).filter(x => x.valor > 0) });
+    }
+    if (e.caixa) await refazerResumo(e.caixa);
+    await carregar('pedidos'); await atualizarVc();
+  } finally { el.disabled = false; }
+  fecharSheet(); render(); repintarDinamicas(); toast('Venda corrigida');
 };
 
 // ---------- receber (uma ou várias comandas) ----------
@@ -1485,10 +1657,10 @@ A.pagConfirmar = async (d, el) => {
   toast(`Recebido ${brl(c.total)}${c.troco ? ' · troco ' + brl(c.troco) : ''}`);
 };
 A.cancelarBaixa = async d => {
-  const p = pedido(d.id);
-  const cx = p.caixa_id && S.caixas.find(c => c.id === p.caixa_id);
-  if (cx && cx.fechado_em) { toast('O caixa dessa venda já foi fechado. Não dá para desfazer.', true); return; }
-  const todos = [...new Map([...S.pedidosCaixa, ...S.pedidos].map(x => [x.id, x])).values()];
+  const todos = [...new Map([...(S.vc?.peds || []), ...S.pedidosCaixa, ...S.pedidos].map(x => [x.id, x])).values()];
+  const p = todos.find(x => x.id === d.id); if (!p) return;
+  const cx = p.caixa_id && caixaDe(p.caixa_id);
+  if (cx && travado(cx.id)) return;
   const grupo = p.pagamento_grupo ? todos.filter(x => x.pagamento_grupo === p.pagamento_grupo) : [p];
   const msg = grupo.length > 1
     ? `Cancelar a venda de ${grupo.length} comandas recebidas juntas (${grupo.map(tituloTxt).join(', ')})? Elas voltam para as comandas abertas.`
@@ -1497,72 +1669,154 @@ A.cancelarBaixa = async d => {
   for (const x of grupo) {
     await salvarPedido(x.id, { pago: false, pago_em: null, pago_por: null, caixa_id: null, pagamento_grupo: null, pagamentos: [], troco: 0, desconto: 0, total: x.subtotal });
   }
-  await carregar('pedidos'); render(); repintarDinamicas();
+  if (cx && cx.fechado_em) await refazerResumo(cx.id);
+  await carregar('pedidos'); await atualizarVc();
+  if (S.ev && S.ev.ids.includes(p.id)) { S.ev = null; fecharSheet(); }
+  render(); repintarDinamicas();
   toast(grupo.length > 1 ? `${grupo.length} comandas abertas de novo` : 'Recebimento desfeito');
 };
 
 // ============================================================
 //  Tela: Relatórios
 // ============================================================
+// A lanchonete abre quase só sábado e domingo: o resumo gira em torno do fim de semana.
+const DIA = 864e5;
+const meiaNoite = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
+const maisDias = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
+// sábado do fim de semana atual (ou do último, se hoje for dia de semana)
+const sabadoDe = d => { const x = meiaNoite(d); return maisDias(x, -((x.getDay() + 1) % 7)); };
+const ddmm = d => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
+const SEMANAL = ['fds', 'fdsAnt', '4fds', 'hoje', 'ontem'];
 function periodo(k) {
-  const d0 = new Date(); d0.setHours(0, 0, 0, 0);
-  const dia = n => { const x = new Date(d0); x.setDate(x.getDate() + n); return x; };
+  const d0 = meiaNoite(new Date()), sab = sabadoDe(d0);
   switch (k) {
-    case 'hoje': return [d0, dia(1)];
-    case 'ontem': return [dia(-1), d0];
-    case '7d': return [dia(-6), dia(1)];
-    case '30d': return [dia(-29), dia(1)];
-    case 'mes': return [new Date(d0.getFullYear(), d0.getMonth(), 1), dia(1)];
+    case 'fds': return [sab, maisDias(sab, 2)];
+    case 'fdsAnt': return [maisDias(sab, -7), maisDias(sab, -5)];
+    case '4fds': return [maisDias(sab, -21), maisDias(sab, 2)];
+    case 'hoje': return [d0, maisDias(d0, 1)];
+    case 'ontem': return [maisDias(d0, -1), d0];
+    case 'mes': return [new Date(d0.getFullYear(), d0.getMonth(), 1), maisDias(d0, 1)];
     default: {
       const [a, b] = [S.rel.ini, S.rel.fim].map(s => { const [y, m, dd] = s.split('-').map(Number); return new Date(y, m - 1, dd); });
-      const fim = new Date(b); fim.setDate(fim.getDate() + 1); return [a, fim];
+      return [a, maisDias(b, 1)];
     }
   }
+}
+// período de comparação: o mesmo pedaço uma semana (ou N semanas) antes
+function anterior(k, ini, fim) {
+  const dias = Math.round((fim - ini) / DIA);
+  const volta = SEMANAL.includes(k) ? Math.ceil(dias / 7) * 7 : dias;
+  return [maisDias(ini, -volta), maisDias(fim, -volta)];
 }
 async function carregarRelatorio() {
   S.rel.carregando = true; if (S.view === 'relatorios') render();
   try {
-    const [ini, fim] = periodo(S.rel.periodo).map(x => x.toISOString());
-    const [peds, cancelados] = await Promise.all([db.pedidosPagosPeriodo(ini, fim), db.pedidosCanceladosPeriodo(ini, fim)]);
-    S.rel.dados = { peds, cancelados };
+    const [ini, fim] = periodo(S.rel.periodo);
+    const [aIni] = anterior(S.rel.periodo, ini, fim);
+    const tIni = maisDias(sabadoDe(maisDias(fim, -1)), -7 * 7); // 8 fins de semana para a tendência
+    const de = new Date(Math.min(aIni, tIni, ini));
+    const [todos, cancelados] = await Promise.all([db.pedidosPagosPeriodo(de.toISOString(), fim.toISOString()), db.pedidosCanceladosPeriodo(ini.toISOString(), fim.toISOString())]);
+    S.rel.dados = { todos, cancelados, ini, fim };
   } finally { S.rel.carregando = false; if (S.view === 'relatorios') render(); }
 }
+const entre = (peds, a, b) => peds.filter(p => { const t = new Date(p.pago_em); return t >= a && t < b; });
+function numerosDe(peds) {
+  const r = resumoCaixa(peds, 0);
+  return { ...r, itens: peds.reduce((s, p) => s + p.itens.reduce((a, i) => a + i.qtd, 0), 0), medio: r.vendas ? r2(r.total / r.vendas) : 0 };
+}
+// variação contra o período anterior; sem base para comparar, não mostra nada
+function delta(atual, antes, txt) {
+  if (!antes) return atual ? `<small class="delta">${txt}: sem vendas</small>` : '';
+  const pct = Math.round((atual - antes) / antes * 100);
+  const cls = pct > 0 ? 'sobe' : pct < 0 ? 'desce' : '';
+  return `<small class="delta ${cls}">${pct > 0 ? '▲' : pct < 0 ? '▼' : '='} ${Math.abs(pct)}% ${txt}</small>`;
+}
+// número curto para caber em cima da coluna (o valor inteiro aparece ao tocar/passar o mouse)
+const curto = v => v >= 1000 ? (v / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 }) + ' mil' : String(Math.round(v));
+// lista com barra: nome e valor em cima, barra fina embaixo (nada cortado no celular)
+const hbarras = linhas => {
+  const max = Math.max(...linhas.map(l => l.v), 0) || 1;
+  return `<div class="hbarras">${linhas.map(l => `<div class="hb" title="${l.n}: ${l.txt}">
+    <div class="hb-topo"><span class="hb-n">${l.ic ? svg(l.ic, 'p') : ''}${l.rank ? `<i>${l.rank}</i>` : ''}<span class="hb-t">${l.n}</span></span>
+      <span class="hb-v"><b>${l.txt}</b>${l.sub ? ` <small>${l.sub}</small>` : ''}</span></div>
+    <span class="hb-trilho"><span class="hb-barra" style="width:${l.v ? Math.max(l.v / max * 100, 1.5) : 0}%"></span></span></div>`).join('')}</div>`;
+};
+// colunas: todas cinza, a que importa na cor da marca; valor curto em cima de cada uma
+function colunas(cols, { destaque = -1, fmt = brl, media = false } = {}) {
+  const max = Math.max(...cols.map(c => c.v), 0) || 1;
+  const comV = cols.filter(c => c.v), avg = comV.length ? comV.reduce((s2, c) => s2 + c.v, 0) / comV.length : 0;
+  return `<div class="graf" style="--n:${cols.length}">
+    <div class="graf-plot">
+      ${media && avg ? `<div class="graf-media" style="bottom:${avg / max * 100}%"></div>` : ''}
+      ${cols.map((c, i) => `<div class="gcol ${i === destaque ? 'dest' : ''}" title="${esc(c.n)}: ${fmt(c.v)}${c.extra ? ' · ' + c.extra : ''}">
+        <span class="gbar ${c.v ? '' : 'zero'}" style="height:${c.v ? Math.max(c.v / max * 100, 2) : 0}%"><b>${c.v ? curto(c.v) : ''}</b></span></div>`).join('')}
+    </div>
+    <div class="graf-x">${cols.map((c, i) => `<span class="${i === destaque ? 'dest' : ''}">${c.n}</span>`).join('')}</div></div>`;
+}
 VIEWS.relatorios = () => {
-  const P = { hoje: 'Hoje', ontem: 'Ontem', '7d': '7 dias', '30d': '30 dias', mes: 'Este mês', custom: 'Escolher datas' };
+  const P = { fds: 'Este fim de semana', fdsAnt: 'Fim de semana passado', '4fds': 'Últimos 4 fins de semana', mes: 'Este mês', hoje: 'Hoje', custom: 'Escolher datas' };
   let corpo = '';
   const D = S.rel.dados;
   if (S.rel.carregando && !D) corpo = vazio('clock', 'Carregando…');
   else if (D) {
-    const r = resumoCaixa(D.peds, 0);
+    const { ini, fim } = D, k = S.rel.periodo;
+    const peds = entre(D.todos, ini, fim);
+    const [aIni, aFim] = anterior(k, ini, fim);
+    const r = numerosDe(peds), a = numerosDe(entre(D.todos, aIni, aFim));
+    const comp = ['fds', 'fdsAnt'].includes(k) ? 'vs. fim de semana anterior' : k === '4fds' ? 'vs. 4 anteriores' : k === 'hoje' ? 'vs. mesmo dia semana passada' : 'vs. período anterior';
+    // sábado, domingo e dias de semana
+    const porDia = { 6: [], 0: [], x: [] };
+    peds.forEach(p => { const w = new Date(p.pago_em).getDay(); (w === 6 || w === 0 ? porDia[w] : porDia.x).push(p); });
+    const nd = ps => numerosDe(ps);
+    const sab = nd(porDia[6]), dom = nd(porDia[0]), sem = nd(porDia.x);
+    // movimento por hora (hora em que a comanda foi lançada)
+    const horas = {};
+    peds.forEach(p => { const h = new Date(p.criado_em || p.pago_em).getHours(); horas[h] = (horas[h] || 0) + 1; });
+    const hs = Object.keys(horas).map(Number);
+    const h0 = hs.length ? Math.min(...hs) : 0, h1 = hs.length ? Math.max(...hs) : -1;
+    const colHoras = []; for (let h = h0; h <= h1; h++) colHoras.push({ n: `${h}h`, v: horas[h] || 0 });
+    const pico = colHoras.reduce((m, c) => c.v > m.v ? c : m, { v: 0 });
+    // últimos 8 fins de semana
+    const ultSab = sabadoDe(maisDias(fim, -1));
+    const tend = []; for (let i = 7; i >= 0; i--) { const s0 = maisDias(ultSab, -7 * i); const ps = entre(D.todos, s0, maisDias(s0, 2)); tend.push({ n: ddmm(s0), v: r2(ps.reduce((s, p) => s + +p.total, 0)), extra: plural(ps.length, 'venda', 'vendas') }); }
+    // produtos
     const mais = {};
-    D.peds.forEach(p => p.itens.forEach(i => {
-      const m = (mais[i.nome] = mais[i.nome] || { q: 0, v: 0 }); m.q += i.qtd; m.v += i.preco * i.qtd;
-    }));
-    const top = Object.entries(mais).sort((a, b) => b[1].q - a[1].q).slice(0, 15);
-    const porDia = {};
-    D.peds.forEach(p => { const k = hojeStr(new Date(p.pago_em)); const x = (porDia[k] = porDia[k] || { n: 0, v: 0 }); x.n++; x.v += +p.total; });
-    const dias = Object.entries(porDia).sort((a, b) => b[0].localeCompare(a[0]));
-    corpo = `<div class="numeros" style="margin-top:0">
-        <div><span>Faturamento</span><b>${brl(r.total)}</b></div>
-        <div><span>Vendas</span><b>${r.vendas}</b></div>
-        <div><span>Valor médio</span><b>${brl(r.vendas ? r.total / r.vendas : 0)}</b></div>
-        <div><span>Descontos</span><b>${brl(r.descontos)}</b></div></div>
-      <h3 class="subtitulo">Por forma de pagamento</h3>
-      <div class="cartao"><table class="tabela">${Object.entries(FORMAS).map(([k, [, n]]) => `<tr><td>${n}</td><td class="n">${brl(r.formas[k] || 0)}</td><td class="n muted">${r.total ? Math.round((r.formas[k] || 0) / r.total * 100) : 0}%</td></tr>`).join('')}</table></div>
+    peds.forEach(p => p.itens.forEach(i => { const m = (mais[i.nome] = mais[i.nome] || { q: 0, v: 0 }); m.q += i.qtd; m.v += i.preco * i.qtd; }));
+    const top = Object.entries(mais).sort((x, y) => y[1].q - x[1].q).slice(0, 10);
+    const deliv = peds.filter(ehDelivery), balc = peds.filter(p => !ehDelivery(p));
+    const somaT = ps => r2(ps.reduce((s, p) => s + +p.total, 0));
+    const cartaoDia = (nome, x, extra = '') => `<div class="dia-fds ${x.vendas ? '' : 'vazio'}"><span>${nome}</span><b>${brl(x.total)}</b>
+      <small>${plural(x.vendas, 'venda', 'vendas')} · média ${brl(x.medio)}</small>${extra}</div>`;
+    corpo = `<p class="muted pequeno" style="margin:2px 2px 10px">${dataCurta(ini)}${Math.round((fim - ini) / DIA) > 1 ? ' até ' + dataCurta(maisDias(fim, -1)) : ''}</p>
+      ${r.vendas ? '' : `<div class="obs" style="margin-bottom:12px">${svg('info', 'p')}Nenhuma venda nesse período.</div>`}
+      <div class="numeros painel-n" style="margin-top:0">
+        <div class="destaque"><span>Faturamento</span><b>${brl(r.total)}</b>${delta(r.total, a.total, comp)}</div>
+        <div><span>Vendas</span><b>${r.vendas}</b>${delta(r.vendas, a.vendas, comp)}</div>
+        <div><span>Valor médio</span><b>${brl(r.medio)}</b>${delta(r.medio, a.medio, comp)}</div>
+        <div><span>Itens vendidos</span><b>${r.itens}</b>${delta(r.itens, a.itens, comp)}</div></div>
+      <h3 class="subtitulo">Sábado e domingo</h3>
+      <div class="dias-fds">${cartaoDia('Sábado', sab)}${cartaoDia('Domingo', dom)}</div>
+      ${sem.vendas ? `<p class="muted pequeno" style="margin:8px 2px 0">Fora do fim de semana: <b>${brl(sem.total)}</b> em ${plural(sem.vendas, 'venda', 'vendas')}.</p>` : ''}
+      <h3 class="subtitulo">Últimos fins de semana</h3>
+      <div class="cartao">${colunas(tend, { destaque: 7, media: true })}<p class="muted pequeno legenda-g">Total vendido em cada fim de semana, em reais. Em vermelho, o escolhido. A linha tracejada é a média: <b>${brl(tend.filter(t => t.v).reduce((s2, t, _, a2) => s2 + t.v / a2.length, 0))}</b>.</p></div>
+      ${colHoras.length ? `<h3 class="subtitulo">Movimento por hora</h3>
+      <div class="cartao">${colunas(colHoras, { fmt: v => plural(v, 'comanda', 'comandas'), destaque: colHoras.indexOf(pico) })}<p class="muted pequeno legenda-g">Comandas lançadas em cada hora. Mais movimento às <b>${pico.n}</b>.</p></div>` : ''}
+      <h3 class="subtitulo">Formas de pagamento</h3>
+      <div class="cartao">${hbarras(Object.entries(FORMAS).map(([f, [ic, n]]) => ({ n, ic, v: r.formas[f] || 0, txt: brl(r.formas[f] || 0), sub: `${r.total ? Math.round((r.formas[f] || 0) / r.total * 100) : 0}%` })))}</div>
+      <h3 class="subtitulo">Mesa e balcão × delivery</h3>
+      <div class="cartao">${hbarras([{ n: 'Mesa e balcão', ic: 'store', v: somaT(balc), txt: brl(somaT(balc)), sub: plural(balc.length, 'venda', 'vendas') }, { n: 'Delivery', ic: 'bike', v: somaT(deliv), txt: brl(somaT(deliv)), sub: plural(deliv.length, 'venda', 'vendas') }])}</div>
       <h3 class="subtitulo">Mais vendidos</h3>
-      ${top.length ? `<div class="cartao"><table class="tabela"><tr><th>Produto</th><th class="n">Qtd</th><th class="n">Valor</th></tr>
-        ${top.map(([n, m]) => `<tr><td>${esc(n)}</td><td class="n">${m.q}</td><td class="n">${brl(m.v)}</td></tr>`).join('')}</table></div>` : vazio('box', 'Sem vendas no período')}
-      ${dias.length > 1 ? `<h3 class="subtitulo">Por dia</h3><div class="cartao"><table class="tabela"><tr><th>Dia</th><th class="n">Comandas</th><th class="n">Total</th></tr>
-        ${dias.map(([k, x]) => `<tr><td>${k.split('-').reverse().join('/')}</td><td class="n">${x.n}</td><td class="n">${brl(x.v)}</td></tr>`).join('')}</table></div>` : ''}
-      <p class="muted pequeno" style="margin-top:14px">Comandas canceladas no período: <b>${D.cancelados}</b>. Os valores contam pela data do recebimento.</p>`;
+      ${top.length ? `<div class="cartao">${hbarras(top.map(([n, m], i) => ({ n: esc(n), rank: i + 1, v: m.q, txt: `${m.q}×`, sub: brl(m.v) })))}</div>` : vazio('box', 'Sem vendas no período')}
+      <p class="muted pequeno" style="margin-top:14px">Comandas excluídas no período: <b>${D.cancelados}</b>. Os valores contam pela data do recebimento.</p>`;
   }
-  return `<div class="cabeca"><h2>Relatórios</h2>${S.rel.carregando ? '<span class="muted pequeno">atualizando…</span>' : ''}</div>
+  return `<div class="cabeca"><h2>Resumo de vendas</h2>${S.rel.carregando ? '<span class="muted pequeno">atualizando…</span>' : ''}</div>
     <div class="pilulas">${Object.entries(P).map(([k, n]) => `<button class="pilula-btn ${S.rel.periodo === k ? 'sel' : ''}" data-a="relPer" data-k="${k}">${n}</button>`).join('')}</div>
     ${S.rel.periodo === 'custom' ? `<div class="grade-2">
       <label class="campo"><span>De</span><input class="input" type="date" value="${S.rel.ini}" data-c="relIni"></label>
       <label class="campo"><span>Até</span><input class="input" type="date" value="${S.rel.fim}" data-c="relFim"></label></div>` : ''}
     ${corpo}`;
 };
+const dataCurta = d => d.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' }).replace('.', '');
 A.relPer = d => { S.rel.periodo = d.k; carregarRelatorio(); };
 C.relIni = (d, el) => { S.rel.ini = el.value; carregarRelatorio(); };
 C.relFim = (d, el) => { S.rel.fim = el.value; carregarRelatorio(); };

@@ -774,3 +774,55 @@ b.ok { color: var(--verde); } b.sobra { color: var(--azul); } b.falta { color: v
 .sit-conf.falta-conferir { color: var(--ambar); }
 .sit-conf.com-diferença { color: var(--perigo); }
 .sit-conf.conferido { color: var(--verde); }
+
+/* caixa fechado: editar, gravar, excluir */
+.selo-gravado { display: flex; gap: 10px; align-items: flex-start; background: var(--verde-suave, rgba(46,125,50,.12)); color: var(--tinta); border-radius: var(--r-1); padding: 10px 12px; margin: 0 0 12px; font-size: 14px; }
+.selo-gravado b { display: block; font-size: 15px; color: var(--verde); }
+.rodape-sheet.acoes-caixa { display: grid; gap: 8px; position: static; }
+.acoes-caixa .linha-btns { margin: 0; }
+.ev-rapido { display: flex; flex-wrap: wrap; gap: 6px; }
+.ev-status { margin: 4px 2px 0; font-size: 15px; min-height: 22px; }
+.ev-status b { display: inline-flex; align-items: center; gap: 4px; }
+.ev-status .ok { color: var(--verde); }
+.ev-status .falta { color: var(--perigo); }
+
+/* resumo de vendas (fim de semana) */
+.painel-n .destaque b { color: var(--marca); font-size: 24px; }
+.delta { display: block; font-size: 12px; margin-top: 3px; color: var(--tinta-2); font-variant-numeric: tabular-nums; }
+.delta.sobe { color: var(--verde); }
+.delta.desce { color: var(--perigo); }
+.dias-fds { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; }
+.dia-fds { background: var(--sup); border: 1px solid var(--linha); border-radius: var(--r-3); padding: 12px 14px; }
+.dia-fds span { display: block; font-size: 14px; font-weight: 600; color: var(--tinta-2); }
+.dia-fds b { display: block; font-size: 22px; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.dia-fds small { display: block; font-size: 13px; color: var(--tinta-2); margin-top: 2px; }
+.dia-fds.vazio b { color: var(--tinta-2); }
+.legenda-g { margin: 12px 2px 0; }
+.graf { --graf: #e4dcd7; }
+:root[data-tema="escuro"] .graf { --graf: #3a3431; }
+.graf-plot { position: relative; height: 160px; padding-top: 24px; display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 6px; align-items: end;
+  background: repeating-linear-gradient(to top, transparent 0 39px, var(--linha) 39px 40px); background-position: bottom; border-bottom: 1px solid var(--linha-forte); }
+.gcol { height: 100%; display: flex; align-items: flex-end; justify-content: center; min-width: 0; }
+.gbar { position: relative; width: 100%; max-width: 44px; background: var(--graf); border-radius: 6px 6px 0 0; transition: height .4s cubic-bezier(.2,.8,.2,1); }
+.gbar b { position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); padding-bottom: 4px; font-size: 11px; font-weight: 600; color: var(--tinta-2); white-space: nowrap; font-variant-numeric: tabular-nums; z-index: 2; }
+.gcol.dest .gbar { background: var(--marca); }
+.gcol.dest .gbar b { color: var(--marca); font-size: 12px; font-weight: 700; }
+.gcol:hover .gbar { filter: brightness(.94); }
+.graf-media { position: absolute; left: 0; right: 0; border-top: 1.5px dashed var(--tinta-2); opacity: .55; pointer-events: none; z-index: 1; }
+.graf-x { display: grid; grid-template-columns: repeat(var(--n), minmax(0, 1fr)); gap: 6px; margin-top: 6px; }
+.graf-x span { font-size: 11px; color: var(--tinta-2); text-align: center; white-space: nowrap; }
+.graf-x span.dest { color: var(--tinta); font-weight: 700; }
+.hbarras { display: grid; grid-template-columns: minmax(0, 1fr); gap: 14px; }
+.hbarras > .hb { min-width: 0; }
+.hb-topo { display: flex; justify-content: space-between; align-items: baseline; gap: 10px; margin-bottom: 6px; font-size: 15px; }
+.hb-n { display: flex; align-items: center; gap: 8px; flex: 1 1 auto; min-width: 0; font-weight: 500; }
+.hb-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hb-v { flex: none; }
+.hb-n svg { color: var(--tinta-2); flex: none; }
+.hb-n i { font-style: normal; font-size: 12px; font-weight: 700; color: var(--tinta-2); min-width: 16px; }
+.hb-v { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hb-v b { font-weight: 700; }
+.hb-v small { color: var(--tinta-2); font-size: 13px; margin-left: 4px; }
+.hb-trilho { display: block; height: 8px; background: var(--sup-2); border-radius: 99px; overflow: hidden; }
+.hb-barra { display: block; height: 100%; background: var(--marca); border-radius: 99px; }
+@media (prefers-reduced-motion: reduce) { .gbar { transition: none; } }

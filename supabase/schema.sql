@@ -270,6 +270,10 @@ create trigger pedidos_versao before update on public.pedidos
 -- conferência do caixa (dinheiro, Pix, crédito, débito), feita ao fechar ou depois
 alter table public.caixas add column if not exists conferencia jsonb;
 
+-- caixa gravado: travado contra edição até o Administrador desgravar
+alter table public.caixas add column if not exists gravado_em timestamptz;
+alter table public.caixas add column if not exists gravado_por text;
+
 -- ---------------------------------------------------------------------
 --  Favoritos: itens já montados (produto + opções), um toque e lança
 -- ---------------------------------------------------------------------
