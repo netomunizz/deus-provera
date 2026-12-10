@@ -750,13 +750,14 @@ const destino = alvo => alvo === 'carrinho' ? S.carrinho : S.dest;
 function blocoDestino(alvo) {
   const d = destino(alvo);
   const deliv = d.tipo === 'delivery';
-  return `<div class="bloco-sheet"><h4>Tipo da comanda</h4>
+  // o nome vem primeiro: é o único campo obrigatório
+  return `<div class="bloco-sheet"><h4><label for="nome-${alvo}">Nome do cliente</label></h4>
+      <input class="input" id="nome-${alvo}" data-i="cliNome" data-alvo="${alvo}" value="${esc(d.cliente_nome)}" placeholder="ex.: Dona Maria" autocomplete="off" autocapitalize="words" required>
+      <div class="sugestoes" id="sug-${alvo}">${sugestoes(alvo)}</div></div>
+    <div class="bloco-sheet"><h4>Tipo da comanda</h4>
       <div class="mesas">
         <button class="mesa larga ${!deliv ? 'sel' : ''}" data-a="mesa" data-m="" data-alvo="${alvo}" aria-pressed="${!deliv}">${svg('store', 'p')}Comanda avulsa</button>
-        <button class="mesa larga ${deliv ? 'sel' : ''}" data-a="delivery" data-alvo="${alvo}" aria-pressed="${deliv}">${svg('bike', 'p')}Delivery</button></div></div>
-    <div class="bloco-sheet"><h4>Nome do cliente</h4>
-      <input class="input" id="nome-${alvo}" data-i="cliNome" data-alvo="${alvo}" value="${esc(d.cliente_nome)}" placeholder="ex.: Dona Maria" autocomplete="off" autocapitalize="words" required>
-      <div class="sugestoes" id="sug-${alvo}">${sugestoes(alvo)}</div></div>`;
+        <button class="mesa larga ${deliv ? 'sel' : ''}" data-a="delivery" data-alvo="${alvo}" aria-pressed="${deliv}">${svg('bike', 'p')}Delivery</button></div></div>`;
 }
 // o nome do cliente é obrigatório: avisa e leva o dedo até o campo
 function faltaNome(alvo) {
@@ -789,16 +790,16 @@ A.cliEscolher = d => {
 A.revisar = () => abrirSheet(sheetCarrinho, { dinamica: true });
 function sheetCarrinho() {
   const c = S.carrinho, total = soma(c.itens);
-  const ok = c.itens.length > 0;
-  return `${cab('Conferir pedido')}
+  const ok = c.itens.length > 0, n = c.itens.reduce((s, i) => s + i.qtd, 0);
+  return `${cab('Conferir pedido', ok ? plural(n, 'item', 'itens') : '')}
     ${blocoDestino('carrinho')}
-    <div class="bloco-sheet"><h4>Itens <small>${plural(c.itens.reduce((s, i) => s + i.qtd, 0), 'item', 'itens')}</small></h4>
+    <div class="bloco-sheet"><h4>Itens</h4>
       ${ok ? c.itens.map((it, ix) => itemEditavel(it, `data-alvo="carrinho" data-ix="${ix}"`)).join('') : vazio('cart', 'Nenhum item')}
       <button class="btn suave bloco" style="margin-top:8px" data-a="fechar">${svg('plus', 'p')}Pôr mais itens</button></div>
     <label class="campo"><span>Observação do pedido (opcional)</span>
       <input class="input" data-i="carObs" value="${esc(c.obs)}" placeholder="ex.: para viagem"></label>
-    <div class="total-linha grande"><span>Total</span><span>${brl(total)}</span></div>
     <div class="rodape-sheet">
+      <div class="total-rodape"><span>Total</span><b>${brl(total)}</b></div>
       <button class="btn marca gg bloco" data-a="enviarPedido" ${ok ? '' : 'disabled'}>${svg('chef')}Enviar para a cozinha</button>
       ${tem('admin', 'caixa') ? `<button class="btn suave bloco" data-a="enviarPedido" data-receber="1" ${ok ? '' : 'disabled'}>Enviar e receber agora</button>` : ''}
     </div>`;
@@ -807,7 +808,7 @@ function itemEditavel(it, attrs, editavel = true, entrega = false) {
   return `<div class="item-ed ${it.entregue ? 'feito' : ''}">
     <div class="desc"><b>${esc(it.nome)}${it.novo ? '<span class="novo-tag">novo</span>' : ''}</b>
       ${it.opcoes?.length ? `<small>${opsTxt(it)}</small>` : ''}${it.obs ? `<small>Obs.: ${esc(it.obs)}</small>` : ''}
-      <small>${it.qtd > 1 ? `${brl(it.preco)} cada · ` : ''}<b>${brl(it.preco * it.qtd)}</b></small>
+      <small class="preco-it"><b>${brl(it.preco * it.qtd)}</b>${it.qtd > 1 ? `<span class="cada"> · ${it.qtd} × ${brl(it.preco)}</span>` : ''}</small>
       ${entrega ? `<button class="pill-ent ${it.entregue ? 'on' : ''}" data-a="itemEntregue" ${attrs} aria-pressed="${!!it.entregue}">${svg('check', 'p')}${it.entregue ? 'Entregue' : 'Marcar entregue'}</button>` : ''}</div>
     ${editavel ? passo('itemQtd', it.qtd, attrs) : `<span class="forte">${it.qtd}×</span>`}
   </div>`;
