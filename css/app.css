@@ -287,6 +287,12 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .btn-fav { margin-top: 10px; }
 .btn-fav.on { color: var(--tinta); border-color: color-mix(in srgb, var(--sol, #f4c20d) 70%, transparent); background: var(--sol-suave); }
 .btn-fav.on .ico, .pilula-btn .ico.p { fill: currentColor; color: var(--sol); margin-right: 4px; }
+/* Favoritos vira só a estrela, ao lado de Todos */
+.pilula-btn.so-estrela { width: 52px; padding: 0; display: grid; place-items: center; }
+.pilula-btn.so-estrela .ico.p { margin-right: 0; width: 22px; height: 22px; }
+.pilula-btn.so-estrela.sel { background: var(--sol); border-color: var(--sol); }
+.pilula-btn.so-estrela.sel .ico.p { color: #4a2511; }
+
 .fav-linha { cursor: default; }
 .fav-acoes { display: flex; gap: 6px; flex: none; }
 .fav-acoes .btn-topo { width: 44px; }
@@ -403,12 +409,12 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 @media (min-width: 700px) { .fila { grid-template-columns: 1fr 1fr; align-items: start; } }
 @media (min-width: 1060px) { .fila { grid-template-columns: repeat(3, 1fr); } }
 .ticket { background: var(--sup); border: 1px solid var(--linha); border-radius: var(--r-3); box-shadow: var(--sombra-2); overflow: hidden; }
-.ticket .cab-t { display: flex; align-items: center; gap: 12px; padding: 12px 14px; }
+.ticket .cab-t { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 12px 14px; }
 .ticket.st-novo .cab-t { background: var(--azul-suave); }
 .ticket.st-preparo .cab-t { background: var(--ambar-suave); }
 .ticket.st-pronto .cab-t { background: var(--verde-suave); }
 .ticket .numero { font-size: 26px; font-weight: 800; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
-.ticket .cab-t .ident { flex: 1; min-width: 0; }
+.ticket .cab-t .ident { flex: 1 1 150px; min-width: 0; }
 .ticket .cab-t .ident b { display: block; font-size: 18px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .ticket .cab-t .ident span { font-size: 14px; color: var(--tinta-2); }
 .ticket .tempo { font-weight: 700; font-size: 15px; display: inline-flex; align-items: center; gap: 4px; }
@@ -463,6 +469,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 .foto-op { display: flex; gap: 14px; align-items: center; margin-bottom: 18px; }
 .foto-op img, .foto-op .ph { width: 76px; height: 76px; border-radius: var(--r-2); object-fit: cover; background: var(--sup-2); flex: none; display: grid; place-items: center; color: var(--tinta-2); }
 .foto-op b { display: block; font-size: 20px; }
+.foto-op .qtd-op { margin-top: 10px; }
 
 /* mesas */
 .mesas { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 6px; }
@@ -543,7 +550,7 @@ select.input { appearance: none; background-image: linear-gradient(45deg, transp
 #toast {
   position: fixed; left: 50%; top: calc(var(--alt-topo) + var(--topo) + 10px); z-index: 100;
   transform: translate(-50%, -12px); opacity: 0; pointer-events: none;
-  display: flex; align-items: center; gap: 8px; max-width: min(92vw, 520px);
+  display: flex; align-items: center; gap: 8px; width: max-content; max-width: min(92vw, 520px);
   background: var(--escuro); color: var(--sobre-escuro); padding: 12px 18px; border-radius: 999px;
   font-weight: 600; font-size: 16px; box-shadow: 0 12px 30px -10px rgba(0,0,0,.45);
   transition: opacity .2s ease, transform .25s cubic-bezier(.2, .8, .2, 1);
@@ -645,7 +652,21 @@ body:has(.entrada) { background: var(--sup); }
 .pill-ent.on { background: var(--verde-suave); border-color: transparent; color: var(--verde); }
 .item-ed.feito .desc > b { color: var(--tinta-2); }
 .novo-tag.ok { background: var(--verde-suave); color: var(--verde); }
-.ticket li.feito { opacity: .5; }
+.ticket li { align-items: flex-start; }
+.ticket li .txt { flex: 1; min-width: 0; }
+.ticket li.feito .q, .ticket li.feito .txt { opacity: .5; }
+/* cozinha marca item por item: sai um, toca em Entregar */
+.ent-item {
+  flex: none; align-self: center; display: inline-flex; align-items: center; gap: 6px; min-height: 44px; padding: 0 14px;
+  border-radius: 999px; border: 1px solid var(--linha-forte); background: var(--sup); color: var(--tinta);
+  font: inherit; font-size: 15px; font-weight: 700; cursor: pointer; transition: background-color .15s, border-color .15s, color .15s;
+}
+.ent-item .ico { color: var(--tinta-2); }
+.ent-item:hover { border-color: var(--verde); }
+.ent-item:active { transform: scale(.96); }
+.ent-item:focus-visible { outline: 3px solid color-mix(in srgb, var(--verde) 55%, transparent); outline-offset: 2px; }
+.ent-item.on { background: var(--verde-suave); border-color: color-mix(in srgb, var(--verde) 45%, transparent); color: var(--verde); }
+.ent-item.on .ico { color: var(--verde); }
 .etapas { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .etapa { min-height: 58px; padding: 4px 6px; border-radius: var(--r-2); border: 1.5px solid var(--linha-forte); background: var(--sup); color: var(--tinta); font-weight: 600; font-size: 14px; line-height: 1.2; cursor: pointer; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; }
 .etapa small { font-weight: 500; font-size: 12px; color: var(--tinta-2); }

@@ -532,11 +532,13 @@ function qtdDe(alvo) {
 function seletorProdutos(alvo) {
   const temFav = favs().length > 0;
   const cats = [...(temFav ? ['Favoritos'] : []), 'Todos', ...categorias()];
-  if (!cats.includes(S.cat)) S.cat = temFav ? 'Favoritos' : 'Todos';
+  if (!cats.includes(S.cat)) S.cat = 'Todos';
   const buscando = !!semAcento(S.buscaProd);
   return `<div class="fixa-prod">
       <label class="busca">${svg('search')}<input class="input" type="search" data-i="buscaProd" data-alvo="${esc(alvo)}" value="${esc(S.buscaProd || '')}" placeholder="Buscar produto" autocomplete="off" aria-label="Buscar produto"></label>
-      <div class="pilulas" role="tablist">${cats.map(c => { const on = !buscando && c === S.cat; return `<button class="pilula-btn ${on ? 'sel' : ''}" role="tab" aria-selected="${on}" data-a="cat" data-c="${esc(c)}">${c === 'Favoritos' ? svg('star', 'p') : ''}${esc(c)}</button>`; }).join('')}</div></div>
+      <div class="pilulas" role="tablist">${cats.map(c => { const on = !buscando && c === S.cat; return c === 'Favoritos'
+        ? `<button class="pilula-btn so-estrela ${on ? 'sel' : ''}" role="tab" aria-selected="${on}" aria-label="Favoritos" title="Favoritos" data-a="cat" data-c="Favoritos">${svg('star', 'p')}</button>`
+        : `<button class="pilula-btn ${on ? 'sel' : ''}" role="tab" aria-selected="${on}" data-a="cat" data-c="${esc(c)}">${esc(c)}</button>`; }).join('')}</div></div>
     <div class="cardapio lista-prod">${listaProdutos(alvo)}</div>`;
 }
 function listaProdutos(alvo) {
@@ -688,7 +690,8 @@ function sheetOpcoes() {
   const preco = r2(p.preco + opcoesEscolhidas(o).reduce((s, x) => s + x.extra, 0));
   return `${cab('Montar item')}
     <div class="foto-op">${p.imagem_url ? `<img src="${esc(p.imagem_url)}" alt="">` : `<span class="ph">${svg(iconeCat(p.categoria))}</span>`}
-      <div><b>${esc(p.nome)}</b><span class="muted">${brl(p.preco)}</span></div></div>
+      <div><b>${esc(p.nome)}</b><span class="muted">${brl(p.preco)}</span>
+        ${o.modo === 'fav' ? '' : `<div class="qtd-op" role="group" aria-label="Quantidade">${passo('opQtd', o.qtd)}</div>`}</div></div>
     ${p.grupos.map((g, gi) => g.tipo === 'retirar'
       ? `<div class="bloco-sheet"><h4>${esc(g.nome)} <small>toque para tirar</small></h4><div class="opcoes">
         ${g.opcoes.map((op, oi) => {
@@ -700,8 +703,7 @@ function sheetOpcoes() {
         ${g.opcoes.map((op, oi) => `<button class="opcao ${o.esc[gi] === oi ? 'sel' : ''}" data-a="opEsc" data-g="${gi}" data-o="${oi}" aria-pressed="${o.esc[gi] === oi}">
           ${esc(op.nome)}${op.extra ? ` <small>+${brl(op.extra)}</small>` : ''}</button>`).join('')}
       </div></div>`).join('')}
-    ${o.modo === 'fav' ? '' : `<div class="bloco-sheet"><h4>Quantidade</h4>${passo('opQtd', o.qtd)}</div>
-    <label class="campo"><span>Observação (opcional)</span>
+    ${o.modo === 'fav' ? '' : `<label class="campo"><span>Observação (opcional)</span>
       <input class="input" data-i="opObs" value="${esc(o.obs)}" placeholder="ex.: bem quente"></label>`}
     <div class="rodape-sheet">${o.modo === 'fav'
       ? `<button class="btn marca gg bloco" data-a="opSalvarFav" ${favExiste(p.id, o.esc) ? 'disabled' : ''}>${svg('star', 'p')}${favExiste(p.id, o.esc) ? 'Já está nos favoritos' : `Salvar favorito · ${brl(preco)}`}</button>`
@@ -1098,9 +1100,11 @@ VIEWS.cozinha = () => {
       <div class="cab-t"><span class="numero">#${p.numero}</span>
         <div class="ident"><b>${titulo(p)}${ehDelivery(p) ? ' · Delivery' : ''}</b><span>${p.mesa && p.cliente_nome ? esc(p.cliente_nome) + ' · ' : ''}${hora(p.criado_em)} · ${STATUS[p.status][0]}</span></div>
         ${p.status === 'pronto' ? `<span class="tempo">${svg('clock', 'p')}${tempoTxt(Math.max(0, Math.floor((new Date(p.pronto_em || p.criado_em) - new Date(p.criado_em)) / 60000)))}</span>` : seloTempo(p)}</div>
-      <ul>${p.itens.map(it => `<li class="${it.entregue ? 'feito' : ''}"><span class="q">${it.qtd}×</span><span>${esc(it.nome)}${it.novo ? '<span class="novo-tag">novo</span>' : ''}${it.entregue ? '<span class="novo-tag ok">entregue</span>' : ''}
+      <ul>${p.itens.map((it, ix) => `<li class="${it.entregue ? 'feito' : ''}"><span class="q">${it.qtd}×</span><span class="txt">${esc(it.nome)}${it.novo ? '<span class="novo-tag">novo</span>' : ''}
         ${(it.opcoes || []).map(o => `<span class="op ${/^sem /i.test(o.nome) ? 'tira' : ''}">${esc(o.nome)}</span>`).join('')}
-        ${it.obs ? `<span class="op">Obs.: ${esc(it.obs)}</span>` : ''}</span></li>`).join('')}</ul>
+        ${it.obs ? `<span class="op">Obs.: ${esc(it.obs)}</span>` : ''}</span>
+        <button class="ent-item ${it.entregue ? 'on' : ''}" data-a="itemEntregue" data-alvo="${p.id}" data-ix="${ix}" aria-pressed="${!!it.entregue}"
+          aria-label="${esc(it.qtd + ' ' + it.nome)}: ${it.entregue ? 'entregue, toque para desfazer' : 'marcar como entregue'}">${svg('check', 'p')}${it.entregue ? 'Entregue' : 'Entregar'}</button></li>`).join('')}</ul>
       ${p.obs ? `<div class="obs">${svg('note', 'p')}${esc(p.obs)}</div>` : ''}
       <div class="rodape-t">
         ${p.status === 'novo' ? `<button class="btn sol gg bloco" data-a="iniciar" data-id="${p.id}">${svg('flame')}Começar a fazer</button>` : ''}
