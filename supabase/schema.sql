@@ -104,8 +104,14 @@ create index if not exists pedidos_dia_idx    on public.pedidos (dia, numero);
 --  Funções auxiliares
 -- ---------------------------------------------------------------------
 
+-- Funções internas ficam no schema "privado", que a API não expõe.
+-- Só existe_admin e admin_definir_senha ficam em public, porque o app chama as duas.
+create schema if not exists privado;
+revoke all on schema privado from public, anon;
+grant usage on schema privado to authenticated;   -- as políticas rodam como o usuário logado
+
 -- Papel do usuário logado (null se inativo ou sem papel)
-create or replace function public.meu_papel()
+create or replace function privado.meu_papel()
 returns text language sql stable security definer set search_path = public as $$
   select papel from public.profiles where id = auth.uid() and ativo
 $$;
@@ -122,7 +128,7 @@ grant execute on function public.existe_admin() to anon, authenticated;
 -- Só o primeiro usuário de um sistema vazio vira administrador; os demais ficam sem
 -- papel (não veem nada) até um administrador definir. Mesmo que o administrador mude
 -- de papel ou seja excluído, um cadastro novo nunca vira administrador sozinho.
-create or replace function public.novo_usuario()
+create or replace function privado.novo_usuario()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   insert into public.profiles (id, username, nome, papel)
@@ -137,13 +143,13 @@ end $$;
 
 drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created after insert on auth.users
-  for each row execute function public.novo_usuario();
+  for each row execute function privado.novo_usuario();
 
 -- Admin troca a senha de qualquer usuário
 create or replace function public.admin_definir_senha(uid uuid, nova text)
 returns void language plpgsql security definer set search_path = public, extensions, auth as $$
 begin
-  if public.meu_papel() not in ('admin','caixa') or public.meu_papel() is null then
+  if privado.meu_papel() not in ('admin','caixa') or privado.meu_papel() is null then
     raise exception 'Sem permissão';
   end if;
   if length(coalesce(nova, '')) < 6 then
@@ -157,7 +163,7 @@ end $$;
 grant execute on function public.admin_definir_senha(uuid, text) to authenticated;
 
 -- Número do pedido: sequencial por dia, sem repetir
-create or replace function public.pedido_numero()
+create or replace function privado.pedido_numero()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
   new.dia := (now() at time zone 'America/Sao_Paulo')::date;
@@ -169,7 +175,7 @@ end $$;
 
 drop trigger if exists pedidos_numero on public.pedidos;
 create trigger pedidos_numero before insert on public.pedidos
-  for each row execute function public.pedido_numero();
+  for each row execute function privado.pedido_numero();
 
 -- ---------------------------------------------------------------------
 --  Segurança (RLS): só usuários com papel acessam os dados
@@ -183,60 +189,60 @@ alter table public.pedidos  enable row level security;
 -- profiles
 drop policy if exists profiles_sel on public.profiles;
 create policy profiles_sel on public.profiles for select to authenticated
-  using (id = auth.uid() or public.meu_papel() is not null);
+  using (id = auth.uid() or privado.meu_papel() is not null);
 drop policy if exists profiles_upd on public.profiles;
 create policy profiles_upd on public.profiles for update to authenticated
-  using (public.meu_papel() in ('admin','caixa')) with check (public.meu_papel() in ('admin','caixa'));
+  using (privado.meu_papel() in ('admin','caixa')) with check (privado.meu_papel() in ('admin','caixa'));
 
 -- produtos
 drop policy if exists produtos_sel on public.produtos;
 create policy produtos_sel on public.produtos for select to authenticated
-  using (public.meu_papel() is not null);
+  using (privado.meu_papel() is not null);
 drop policy if exists produtos_all on public.produtos;
 create policy produtos_all on public.produtos for all to authenticated
-  using (public.meu_papel() in ('admin','caixa')) with check (public.meu_papel() in ('admin','caixa'));
+  using (privado.meu_papel() in ('admin','caixa')) with check (privado.meu_papel() in ('admin','caixa'));
 
 -- clientes
 drop policy if exists clientes_sel on public.clientes;
 create policy clientes_sel on public.clientes for select to authenticated
-  using (public.meu_papel() is not null);
+  using (privado.meu_papel() is not null);
 drop policy if exists clientes_ins on public.clientes;
 create policy clientes_ins on public.clientes for insert to authenticated
-  with check (public.meu_papel() is not null);
+  with check (privado.meu_papel() is not null);
 drop policy if exists clientes_upd on public.clientes;
 create policy clientes_upd on public.clientes for update to authenticated
-  using (public.meu_papel() is not null) with check (public.meu_papel() is not null);
+  using (privado.meu_papel() is not null) with check (privado.meu_papel() is not null);
 drop policy if exists clientes_del on public.clientes;
 create policy clientes_del on public.clientes for delete to authenticated
-  using (public.meu_papel() in ('admin','caixa'));
+  using (privado.meu_papel() in ('admin','caixa'));
 
 -- caixas
 drop policy if exists caixas_sel on public.caixas;
 create policy caixas_sel on public.caixas for select to authenticated
-  using (public.meu_papel() is not null);
+  using (privado.meu_papel() is not null);
 drop policy if exists caixas_ins on public.caixas;
 create policy caixas_ins on public.caixas for insert to authenticated
-  with check (public.meu_papel() in ('admin','caixa'));
+  with check (privado.meu_papel() in ('admin','caixa'));
 drop policy if exists caixas_upd on public.caixas;
 create policy caixas_upd on public.caixas for update to authenticated
-  using (public.meu_papel() in ('admin','caixa')) with check (public.meu_papel() in ('admin','caixa'));
+  using (privado.meu_papel() in ('admin','caixa')) with check (privado.meu_papel() in ('admin','caixa'));
 drop policy if exists caixas_del on public.caixas;
 create policy caixas_del on public.caixas for delete to authenticated
-  using (public.meu_papel() in ('admin','caixa'));
+  using (privado.meu_papel() in ('admin','caixa'));
 
 -- pedidos
 drop policy if exists pedidos_sel on public.pedidos;
 create policy pedidos_sel on public.pedidos for select to authenticated
-  using (public.meu_papel() is not null);
+  using (privado.meu_papel() is not null);
 drop policy if exists pedidos_ins on public.pedidos;
 create policy pedidos_ins on public.pedidos for insert to authenticated
-  with check (public.meu_papel() is not null);
+  with check (privado.meu_papel() is not null);
 drop policy if exists pedidos_upd on public.pedidos;
 create policy pedidos_upd on public.pedidos for update to authenticated
-  using (public.meu_papel() is not null) with check (public.meu_papel() is not null);
+  using (privado.meu_papel() is not null) with check (privado.meu_papel() is not null);
 drop policy if exists pedidos_del on public.pedidos;
 create policy pedidos_del on public.pedidos for delete to authenticated
-  using (public.meu_papel() in ('admin','caixa'));
+  using (privado.meu_papel() in ('admin','caixa'));
 
 -- ---------------------------------------------------------------------
 --  Fotos dos produtos (Storage)
@@ -247,28 +253,28 @@ on conflict (id) do nothing;
 
 drop policy if exists produtos_img_ins on storage.objects;
 create policy produtos_img_ins on storage.objects for insert to authenticated
-  with check (bucket_id = 'produtos' and public.meu_papel() in ('admin','caixa'));
+  with check (bucket_id = 'produtos' and privado.meu_papel() in ('admin','caixa'));
 drop policy if exists produtos_img_upd on storage.objects;
 create policy produtos_img_upd on storage.objects for update to authenticated
-  using (bucket_id = 'produtos' and public.meu_papel() in ('admin','caixa'));
+  using (bucket_id = 'produtos' and privado.meu_papel() in ('admin','caixa'));
 drop policy if exists produtos_img_del on storage.objects;
 create policy produtos_img_del on storage.objects for delete to authenticated
-  using (bucket_id = 'produtos' and public.meu_papel() in ('admin','caixa'));
+  using (bucket_id = 'produtos' and privado.meu_papel() in ('admin','caixa'));
 
 -- ---------------------------------------------------------------------
 --  Versão da comanda: vários garçons mexendo ao mesmo tempo não apagam
 --  o item um do outro (o app só grava se a versão for a mesma que leu)
 -- ---------------------------------------------------------------------
 alter table public.pedidos add column if not exists versao int not null default 0;
-create or replace function public.pedido_versao()
-returns trigger language plpgsql as $$
+create or replace function privado.pedido_versao()
+returns trigger language plpgsql set search_path = public as $$
 begin
   new.versao := coalesce(old.versao, 0) + 1;
   return new;
 end $$;
 drop trigger if exists pedidos_versao on public.pedidos;
 create trigger pedidos_versao before update on public.pedidos
-  for each row execute function public.pedido_versao();
+  for each row execute function privado.pedido_versao();
 
 -- conferência do caixa (dinheiro, Pix, crédito, débito), feita ao fechar ou depois
 alter table public.caixas add column if not exists conferencia jsonb;
@@ -290,10 +296,10 @@ create table if not exists public.favoritos (
 alter table public.favoritos enable row level security;
 drop policy if exists favoritos_sel on public.favoritos;
 create policy favoritos_sel on public.favoritos for select to authenticated
-  using (public.meu_papel() is not null);
+  using (privado.meu_papel() is not null);
 drop policy if exists favoritos_all on public.favoritos;
 create policy favoritos_all on public.favoritos for all to authenticated
-  using (public.meu_papel() in ('admin','caixa')) with check (public.meu_papel() in ('admin','caixa'));
+  using (privado.meu_papel() in ('admin','caixa')) with check (privado.meu_papel() in ('admin','caixa'));
 
 -- ---------------------------------------------------------------------
 --  Tempo real (cozinha e caixa atualizam sozinhos)
@@ -315,10 +321,10 @@ end $$;
 --  Só o Administrador recebe pagamento (vale mesmo se alguém
 --  tentar mexer direto no banco, por fora do app)
 -- ============================================================
-create or replace function public.proteger_pagamento()
+create or replace function privado.proteger_pagamento()
 returns trigger language plpgsql security definer set search_path = public as $$
 begin
-  if coalesce(public.meu_papel(), '') in ('admin', 'caixa') then return new; end if;
+  if coalesce(privado.meu_papel(), '') in ('admin', 'caixa') then return new; end if;
   if tg_op = 'INSERT' then
     if new.pago or new.caixa_id is not null or coalesce(new.desconto, 0) <> 0 then
       raise exception 'Só o Administrador recebe pagamentos';
@@ -336,12 +342,25 @@ begin
 end $$;
 drop trigger if exists pedidos_proteger_pagamento on public.pedidos;
 create trigger pedidos_proteger_pagamento before insert or update on public.pedidos
-  for each row execute function public.proteger_pagamento();
+  for each row execute function privado.proteger_pagamento();
 
 -- funções sensíveis: ninguém de fora do login chama
 revoke execute on function public.admin_definir_senha(uuid, text) from public, anon;
 grant execute on function public.admin_definir_senha(uuid, text) to authenticated;
-revoke execute on function public.meu_papel() from public, anon;
-grant execute on function public.meu_papel() to authenticated;
+revoke execute on all functions in schema privado from public, anon, authenticated;
+grant execute on function privado.meu_papel() to authenticated;
+
+-- versões antigas destas funções em public (instalações anteriores a 09/12/2026)
+drop function if exists public.novo_usuario(), public.pedido_numero(), public.proteger_pagamento(),
+  public.pedido_versao(), public.meu_papel();
+
+-- visitante sem login (anon) não toca em nenhuma tabela, nem com RLS;
+-- o app só usa o anon para perguntar existe_admin() antes do login
+revoke all on all tables in schema public from anon;
+revoke all on all sequences in schema public from anon;
+alter default privileges in schema public revoke all on tables from anon;
+alter default privileges in schema public revoke all on sequences from anon;
+-- logado não precisa de TRUNCATE (que ignora RLS), REFERENCES nem TRIGGER
+revoke truncate, references, trigger on all tables in schema public from authenticated;
 -- fotos: só JPEG de até 5 MB
 update storage.buckets set file_size_limit = 5242880, allowed_mime_types = array['image/jpeg'] where id = 'produtos';

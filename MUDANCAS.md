@@ -1,5 +1,20 @@
 # Registro de mudanças
 
+## 2026-12-09 · Banco mais fechado (Security Advisor)
+
+Conferido no banco: RLS ligado nas 6 tabelas, nenhuma view, nenhuma chave `service_role` no código, no histórico do Git ou no site publicado (o aplicativo só usa a chave publishable).
+
+Corrigido (migração em `supabase/migracoes/2026-12-09-seguranca.sql`, já aplicada e testada):
+
+- **Funções internas fora da API:** `meu_papel` e as funções dos gatilhos foram para o schema `privado`, que a API não expõe. Ninguém consegue chamá-las de fora.
+- **Visitante sem login:** perdeu todo acesso direto às tabelas (antes só o RLS barrava; agora nem a permissão existe).
+- **Usuário logado:** perdeu permissões que o app não usa (TRUNCATE, REFERENCES, TRIGGER).
+- **Função sem `search_path` fixo:** corrigida.
+
+Security Advisor: de 12 avisos para 4, nenhum erro. Os 4 que restam são esperados: `existe_admin` (o app pergunta antes do login se o sistema já tem usuários; só responde sim ou não), `admin_definir_senha` (confere o papel antes de trocar a senha) e a proteção contra senhas vazadas, que só existe no plano pago do Supabase.
+
+Sem mudança visível no aplicativo.
+
 ## 2026-12-08 · Auditoria de segurança
 
 Auditoria completa: todos os arquivos versionados e ignorados, as 7 versões do histórico do Git, a configuração do GitHub (branches, tags, releases, ações, Pages), as regras do banco testadas ao vivo sem login e o servidor da rede interna.
