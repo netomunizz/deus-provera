@@ -1,5 +1,12 @@
 # Registro de mudanças
 
+## 2026-12-11 · Comanda paga sai da cozinha
+
+- Receber a comanda no caixa agora conta como **tudo entregue**: ela sai da cozinha na hora e aparece como "Entregue + Pago".
+- **Cancelar o recebimento** devolve a comanda para a cozinha exatamente como estava (mesmo andamento e os mesmos itens que faltavam entregar).
+- **"Enviar e receber agora"** (pagou antes de fazer) continua na cozinha, e a cozinha consegue começar, marcar pronto e entregar normalmente. Antes, a comanda paga ficava travada para a cozinha.
+- Segurança: numa comanda paga, quem não é Administrador só muda o andamento da cozinha e da entrega. Preço, itens, nome, total e cancelar continuam só com o Administrador (no banco e no servidor da rede interna). Migração em `supabase/migracoes/2026-12-11-comanda-paga-cozinha.sql`.
+
 ## 2026-12-11 · Taxa de entrega no delivery
 
 - Ao escolher **Delivery**, o aplicativo pergunta quanto cobrar da entrega (de R$ 0 a R$ 20), com botões rápidos (Grátis, R$ 3, 5, 8 e 10). Sem a taxa, a comanda não sai.

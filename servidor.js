@@ -108,6 +108,18 @@ function limpar(obj) {
   for (const [k, v] of Object.entries(obj)) if (!PROIBIDAS.has(k) && k !== 'id') r[k] = v;
   return r;
 }
+// comanda paga: cozinha e garçom ainda podem marcar o andamento e a entrega (nada de valores nem itens)
+const CAMPOS_ENTREGA = new Set(['itens', 'status', 'pronto_em', 'entregue_em', 'entregue_por', 'entrega', 'saiu_em', 'concluido_em']);
+const semMarcas = it => { const { entregue, novo, ...r } = it || {}; return JSON.stringify(Object.keys(r).sort().map(k => [k, r[k]])); };
+function soEntrega(p, row) {
+  if (!Object.keys(row).every(k => CAMPOS_ENTREGA.has(k))) return false;
+  if (Object.hasOwn(row, 'status') && !['novo', 'preparo', 'pronto', 'entregue'].includes(row.status)) return false;
+  if (Object.hasOwn(row, 'itens')) {
+    const a = row.itens, b = p.itens || [];
+    if (!Array.isArray(a) || a.length !== b.length || a.some((it, i) => semMarcas(it) !== semMarcas(b[i]))) return false;
+  }
+  return true;
+}
 function autorizar(eu, fn, args) {
   const admin = ADMIN.includes(eu.papel);
   if (SO_ADMIN.has(fn) && !admin) return 'Sem permissão';
@@ -129,7 +141,7 @@ function autorizar(eu, fn, args) {
     if (CAMPOS_PAGAMENTO.some(k => Object.hasOwn(row, k))) return 'Só o Administrador recebe pagamentos';
     if (fn === 'update') {
       const p = D.pedidos.find(x => x.id === args[1]);
-      if (p && p.pago) return 'Comanda já paga. Só o Administrador pode mexer';
+      if (p && p.pago && !soEntrega(p, row)) return 'Comanda já paga. Só o Administrador pode mexer';
     }
   }
   return null;

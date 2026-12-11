@@ -910,7 +910,7 @@ A.enviarPedido = async (d, el) => {
   S.carrinho = novoCarrinho();
   await fecharTodas(); render();
   toast(`${tituloTxt(p)} enviado para a cozinha`);
-  if (d.receber) A.cobrar({ id: p.id });
+  if (d.receber) A.cobrar({ id: p.id, cozinha: true });
 };
 
 // ---------- alterações em pedidos ----------
@@ -961,6 +961,21 @@ function statusPelosItens(p, itens) {
   if (todos && p.status !== 'entregue') return { status: 'entregue', entregue_em: agoraISO(), entregue_por: S.me.nome };
   if (!todos && p.status === 'entregue') return { status: 'pronto', entregue_em: null, entregue_por: null };
   return {};
+}
+// comanda recebida no caixa = tudo entregue: sai da cozinha. Cada item que o pagamento marcou guarda
+// como a cozinha estava (pago_marcou), para voltar igual se o recebimento for cancelado
+function entregarAoPagar(p) {
+  if (p.status === 'cancelado' || (p.status === 'entregue' && p.itens.every(i => i.entregue))) return {};
+  const antes = naCozinha(p) ? p.status : 'pronto';
+  return { itens: p.itens.map(i => i.entregue ? i : { ...i, entregue: true, pago_marcou: antes }),
+    status: 'entregue', entregue_em: agoraISO(), entregue_por: S.me.nome };
+}
+function voltarParaCozinha(p) {
+  const marcados = (p.itens || []).filter(i => i.pago_marcou);
+  if (!marcados.length || p.status === 'cancelado') return {};
+  const antes = ['novo', 'preparo', 'pronto'].includes(marcados[0].pago_marcou) ? marcados[0].pago_marcou : 'pronto';
+  return { itens: p.itens.map(i => { if (!i.pago_marcou) return i; const { pago_marcou, ...r } = i; return { ...r, entregue: false }; }),
+    status: antes, entregue_em: null, entregue_por: null, ...(antes === 'pronto' ? {} : { pronto_em: null }) };
 }
 A.entregar = async d => {
   const p = await mudarPedido(d.id, x => ({ itens: x.itens.map(i => ({ ...i, entregue: true, novo: false })), status: 'entregue', entregue_em: agoraISO(), entregue_por: S.me.nome }));
@@ -1643,11 +1658,12 @@ A.evSalvar = async (d, el) => {
 };
 
 // ---------- receber (uma ou várias comandas) ----------
-A.cobrar = d => abrirPagamento([d.id]);
-function abrirPagamento(ids) {
+A.cobrar = d => abrirPagamento([d.id], { manterCozinha: !!d.cozinha });
+// manterCozinha: pedido recebido na hora de enviar ("Enviar e receber agora"): a cozinha ainda vai fazer
+function abrirPagamento(ids, op = {}) {
   const peds = ids.map(pedido).filter(emAberto);
   if (!peds.length) { toast('Essa comanda não está mais aberta', true); return; }
-  S.pag = { ids: peds.map(p => p.id), tipo: 'R$', desc: '', pags: [], foco: null };
+  S.pag = { ids: peds.map(p => p.id), tipo: 'R$', desc: '', pags: [], foco: null, manterCozinha: !!op.manterCozinha };
   abrirSheet(sheetPagamento, {
     dinamica: true,
     depois: sh => { const i = sh.querySelector('[data-foco]'); if (i) { i.focus(); i.select(); S.pag.foco = null; } },
@@ -1762,6 +1778,7 @@ A.pagConfirmar = async (d, el) => {
             pago: true, pago_em: agora, pago_por: S.me.nome, caixa_id: cx.id, pagamento_grupo: grupo,
             desconto: descs[i], total: totais[i], troco: trocos[i],
             pagamentos: pags.map((x, j) => ({ forma: x.forma, valor: porForma[j][i] })).filter(x => x.valor > 0),
+            ...(S.pag.manterCozinha ? {} : entregarAoPagar(atual)),
           }, { versao: atual.versao || 0 });
           break;
         } catch (e) { if (e.message !== 'CONFLITO' || tentativa >= 4) throw e; }
@@ -1785,7 +1802,10 @@ A.cancelarBaixa = async d => {
     : `Cancelar a venda de ${tituloTxt(p)}? Ela volta para as comandas abertas.`;
   if (!confirm(msg)) return;
   for (const x of grupo) {
-    await salvarPedido(x.id, { pago: false, pago_em: null, pago_por: null, caixa_id: null, pagamento_grupo: null, pagamentos: [], troco: 0, desconto: 0, total: x.subtotal });
+    // volta a ficar aberta e, se o recebimento tinha tirado da cozinha, volta para a cozinha como estava
+    const atual = (await db.pedido(x.id)) || x;
+    await salvarPedido(x.id, { pago: false, pago_em: null, pago_por: null, caixa_id: null, pagamento_grupo: null, pagamentos: [], troco: 0, desconto: 0, total: atual.subtotal,
+      ...voltarParaCozinha(atual) });
   }
   if (cx && cx.fechado_em) await refazerResumo(cx.id);
   await carregar('pedidos'); await atualizarVc();
