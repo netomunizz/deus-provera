@@ -66,7 +66,7 @@ const S = {
   sheets: [], pendente: false, conhecidos: null,
   sel: new Set(), juntar: false, // comandas marcadas no caixa
 };
-function novoCarrinho() { return { cliente_id: null, cliente_nome: '', mesa: '', tipo: 'local', endereco: '', obs: '', itens: [] }; }
+function novoCarrinho() { return { cliente_id: null, cliente_nome: '', mesa: '', tipo: 'local', endereco: '', taxa: '', obs: '', itens: [] }; }
 
 const PAPEIS = { admin: 'Administrador', caixa: 'Administrador', garcom: 'Garçom', cozinha: 'Cozinha' };
 const tem = (...p) => S.me && p.includes(S.me.papel);
@@ -94,6 +94,19 @@ const naCozinha = p => ['novo', 'preparo', 'pronto'].includes(p.status);
 
 // como a comanda aparece: mesa ou nome; o número é o último recurso
 const ehDelivery = p => p.tipo === 'delivery';
+// taxa de entrega do delivery: de R$ 0 a R$ 20, já somada no total da comanda
+const TAXA_MAX = 20;
+const taxaDe = p => ehDelivery(p) ? r2(p.taxa_entrega) : 0;
+// lê a taxa digitada; null quando está vazia ou fora de 0 a 20
+const lerTaxa = s => {
+  const t = String(s ?? '').trim();
+  if (!/\d/.test(t) || /-/.test(t)) return null;
+  const v = r2(num(t));
+  return v >= 0 && v <= TAXA_MAX ? v : null;
+};
+const taxaTxt = v => r2(v).toFixed(2).replace('.', ',');
+const taxaCarrinho = c => c.tipo === 'delivery' ? (lerTaxa(c.taxa) ?? 0) : 0;
+const totalCarrinho = c => r2(soma(c.itens) + taxaCarrinho(c));
 const tituloTxt = p => p.mesa ? `Mesa ${p.mesa}` : p.cliente_nome ? p.cliente_nome : ehDelivery(p) ? 'Delivery' : 'Balcão';
 const titulo = p => esc(tituloTxt(p));
 const subtitulo = p => [p.mesa && p.cliente_nome ? esc(p.cliente_nome) : '', `#${p.numero}`, hora(p.criado_em)].filter(Boolean).join(' · ');
@@ -643,7 +656,7 @@ function barraCarrinho(temNav) {
   const c = S.carrinho; if (!c.itens.length) return '';
   const n = c.itens.reduce((s, i) => s + i.qtd, 0);
   return `<div class="barra-acao ${temNav ? '' : 'sem-nav'}">
-    <div class="resumo"><small>${plural(n, 'item', 'itens')}</small><b>${brl(soma(c.itens))}</b></div>
+    <div class="resumo"><small>${plural(n, 'item', 'itens')}</small><b>${brl(totalCarrinho(c))}</b></div>
     <button class="btn sol" data-a="revisar">Continuar${svg('chevron', 'p')}</button></div>`;
 }
 
@@ -757,14 +770,51 @@ function blocoDestino(alvo) {
     <div class="bloco-sheet"><h4>Tipo da comanda</h4>
       <div class="mesas">
         <button class="mesa larga ${!deliv ? 'sel' : ''}" data-a="mesa" data-m="" data-alvo="${alvo}" aria-pressed="${!deliv}">${svg('store', 'p')}Comanda avulsa</button>
-        <button class="mesa larga ${deliv ? 'sel' : ''}" data-a="delivery" data-alvo="${alvo}" aria-pressed="${deliv}">${svg('bike', 'p')}Delivery</button></div></div>`;
+        <button class="mesa larga ${deliv ? 'sel' : ''}" data-a="delivery" data-alvo="${alvo}" aria-pressed="${deliv}">${svg('bike', 'p')}Delivery</button></div></div>
+    ${deliv ? blocoTaxa(alvo, d) : ''}`;
 }
+// quanto cobrar pela entrega: obrigatório no delivery, de R$ 0 a R$ 20
+function blocoTaxa(alvo, d) {
+  if (d.pago) return `<div class="bloco-sheet"><h4>Taxa de entrega</h4>
+    <p class="muted pequeno" style="margin:0">${brl(lerTaxa(d.taxa) ?? 0)} · comanda já paga, a taxa não muda</p></div>`;
+  const v = lerTaxa(d.taxa);
+  return `<div class="bloco-sheet"><h4><label for="taxa-${alvo}">Quanto cobrar da entrega?</label> <small>de R$ 0 a R$ ${TAXA_MAX}</small></h4>
+    <div class="campo-rs"><span aria-hidden="true">R$</span><input class="input" id="taxa-${alvo}" data-i="taxa" data-alvo="${alvo}" value="${esc(d.taxa ?? '')}" inputmode="decimal" placeholder="0,00" autocomplete="off" aria-describedby="taxa-dica-${alvo}"></div>
+    <div class="opcoes taxas" id="taxa-dica-${alvo}">${[0, 3, 5, 8, 10].map(x => `<button class="opcao ${v === x ? 'sel' : ''}" data-a="taxaRapida" data-v="${x}" data-alvo="${alvo}" aria-pressed="${v === x}">${x ? brl(x) : 'Grátis'}</button>`).join('')}</div></div>`;
+}
+// marca o campo com problema e leva o dedo até ele
+function marcarCampo(id) {
+  const el = document.getElementById(id);
+  if (el) { el.classList.add('erro'); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.focus(); }
+}
+function faltaTaxa(alvo) {
+  const d = destino(alvo);
+  if (d.tipo !== 'delivery' || d.pago || lerTaxa(d.taxa) !== null) return false;
+  toast(String(d.taxa ?? '').trim() ? `A taxa de entrega vai de R$ 0 a R$ ${TAXA_MAX}` : 'Escreva quanto cobrar da entrega');
+  marcarCampo('taxa-' + alvo);
+  return true;
+}
+// atualiza o total na tela enquanto digita a taxa (sem redesenhar e perder o teclado)
+function pintarTotalCarrinho() {
+  const c = S.carrinho, t = taxaCarrinho(c);
+  document.querySelectorAll('[data-tot-car]').forEach(e => (e.textContent = brl(totalCarrinho(c))));
+  document.querySelectorAll('[data-tot-det]').forEach(e => (e.textContent = c.tipo === 'delivery' ? `com entrega ${t ? brl(t) : 'grátis'}` : ''));
+}
+I.taxa = (d, el) => {
+  destino(d.alvo).taxa = el.value;
+  if (lerTaxa(el.value) !== null) el.classList.remove('erro');
+  const v = lerTaxa(el.value);
+  el.closest('.bloco-sheet')?.querySelectorAll('[data-a="taxaRapida"]').forEach(b => {
+    const on = v === +b.dataset.v; b.classList.toggle('sel', on); b.setAttribute('aria-pressed', on);
+  });
+  pintarTotalCarrinho();
+};
+A.taxaRapida = d => { destino(d.alvo).taxa = taxaTxt(+d.v); repintarTopo(); };
 // o nome do cliente é obrigatório: avisa e leva o dedo até o campo
 function faltaNome(alvo) {
   if ((destino(alvo).cliente_nome || '').trim()) return false;
   toast('Escreva o nome do cliente');
-  const el = document.getElementById('nome-' + alvo);
-  if (el) { el.classList.add('erro'); el.scrollIntoView({ block: 'center', behavior: 'smooth' }); el.focus(); }
+  marcarCampo('nome-' + alvo);
   return true;
 }
 function sugestoes(alvo) {
@@ -789,7 +839,7 @@ A.cliEscolher = d => {
 // ---------- conferir e enviar ----------
 A.revisar = () => abrirSheet(sheetCarrinho, { dinamica: true });
 function sheetCarrinho() {
-  const c = S.carrinho, total = soma(c.itens);
+  const c = S.carrinho, total = totalCarrinho(c);
   const ok = c.itens.length > 0, n = c.itens.reduce((s, i) => s + i.qtd, 0);
   return `${cab('Conferir pedido', ok ? plural(n, 'item', 'itens') : '')}
     ${blocoDestino('carrinho')}
@@ -799,7 +849,7 @@ function sheetCarrinho() {
     <label class="campo"><span>Observação do pedido (opcional)</span>
       <input class="input" data-i="carObs" value="${esc(c.obs)}" placeholder="ex.: para viagem"></label>
     <div class="rodape-sheet">
-      <div class="total-rodape"><span>Total</span><b>${brl(total)}</b></div>
+      <div class="total-rodape"><span>Total<small data-tot-det>${c.tipo === 'delivery' ? `com entrega ${taxaCarrinho(c) ? brl(taxaCarrinho(c)) : 'grátis'}` : ''}</small></span><b data-tot-car>${brl(total)}</b></div>
       <button class="btn marca gg bloco" data-a="enviarPedido" ${ok ? '' : 'disabled'}>${svg('chef')}Enviar para a cozinha</button>
       ${tem('admin', 'caixa') ? `<button class="btn suave bloco" data-a="enviarPedido" data-receber="1" ${ok ? '' : 'disabled'}>Enviar e receber agora</button>` : ''}
     </div>`;
@@ -848,12 +898,13 @@ async function removerItem(p, ix) {
 }
 A.enviarPedido = async (d, el) => {
   const c = S.carrinho;
-  if (!c.itens.length || faltaNome('carrinho')) return;
+  if (!c.itens.length || faltaNome('carrinho') || faltaTaxa('carrinho')) return;
   el.disabled = true;
+  const taxa = taxaCarrinho(c), total = totalCarrinho(c);
   const p = await db.insert('pedidos', {
     cliente_id: c.cliente_id, cliente_nome: (c.cliente_nome || '').trim(), mesa: (c.mesa || '').trim(), obs: (c.obs || '').trim(),
     tipo: c.tipo || 'local', endereco: '', entrega: c.tipo === 'delivery' ? 'aguardando' : null,
-    itens: c.itens, status: 'novo', criado_por: S.me.nome || S.me.username, subtotal: soma(c.itens), total: soma(c.itens),
+    taxa_entrega: taxa, itens: c.itens, status: 'novo', criado_por: S.me.nome || S.me.username, subtotal: total, total,
   });
   S.pedidos.push(p);
   S.carrinho = novoCarrinho();
@@ -888,7 +939,8 @@ async function alterarItens(id, fn, adicionou = false) {
   return mudarPedido(id, p => {
     if (!emAberto(p)) throw new Error(p.pago ? 'Comanda já paga. Cancele o recebimento antes de mexer.' : 'Comanda cancelada');
     const itens = clone(p.itens); fn(itens, p);
-    const patch = { itens, subtotal: soma(itens), total: soma(itens) };
+    const sub = r2(soma(itens) + taxaDe(p));
+    const patch = { itens, subtotal: sub, total: sub };
     if (adicionou && ['pronto', 'entregue'].includes(p.status)) Object.assign(patch, { status: 'novo', entregue_em: null, entregue_por: null, pronto_em: null });
     return patch;
   });
@@ -971,6 +1023,7 @@ function sheetComanda() {
     ${p.obs ? `<div class="obs" style="margin-bottom:14px">${svg('note', 'p')}${esc(p.obs)}</div>` : ''}
     ${p.pago && p.desconto ? `<div class="total-linha"><span>Subtotal</span><span>${brl(p.subtotal)}</span></div>
       <div class="total-linha"><span>Desconto</span><span>− ${brl(p.desconto)}</span></div>` : ''}
+    ${ehDelivery(p) ? `<div class="total-linha"><span>Taxa de entrega</span><span>${taxaDe(p) ? brl(taxaDe(p)) : 'Grátis'}</span></div>` : ''}
     <div class="total-linha grande"><span>Total</span><span>${brl(p.pago ? p.total : p.subtotal)}</span></div>
     ${p.pago ? `<p class="muted pequeno">Recebido às ${hora(p.pago_em)} · ${(p.pagamentos || []).map(x => FORMAS[x.forma][1] + ' ' + brl(x.valor)).join(' + ')}${p.troco ? ' · troco ' + brl(p.troco) : ''}${p.pagamento_grupo ? ' · recebida junto com outras' : ''}</p>` : ''}
     <div class="rodape-sheet">
@@ -994,16 +1047,26 @@ A.addNaComanda = d => { S.cat = ''; S.buscaProd = ''; abrirSheet(() => {
 
 A.mudarDestino = d => {
   const p = pedido(d.id);
-  S.dest = { id: p.id, mesa: p.mesa || '', cliente_nome: p.cliente_nome || '', cliente_id: p.cliente_id || null, tipo: p.tipo || 'local', endereco: p.endereco || '' };
+  S.dest = { id: p.id, mesa: p.mesa || '', cliente_nome: p.cliente_nome || '', cliente_id: p.cliente_id || null, tipo: p.tipo || 'local', endereco: p.endereco || '',
+    taxa: ehDelivery(p) && p.taxa_entrega != null ? taxaTxt(p.taxa_entrega) : '', pago: !!p.pago };
   abrirSheet(() => `${cab('Tipo e cliente', `Comanda #${p.numero}`)}${blocoDestino('dest')}
     <div class="rodape-sheet"><button class="btn marca gg bloco" data-a="salvarDestino">Salvar</button></div>`);
 };
 A.salvarDestino = async () => {
   const d = S.dest;
-  if (faltaNome('dest')) return;
-  const p = pedido(d.id), deliv = d.tipo === 'delivery';
-  await salvarPedido(d.id, { mesa: deliv ? '' : d.mesa.trim(), cliente_nome: d.cliente_nome.trim(), cliente_id: d.cliente_id,
-    tipo: d.tipo, entrega: deliv ? (p.entrega || 'aguardando') : null });
+  if (faltaNome('dest') || faltaTaxa('dest')) return;
+  const deliv = d.tipo === 'delivery';
+  await mudarPedido(d.id, p => {
+    const patch = { mesa: deliv ? '' : d.mesa.trim(), cliente_nome: d.cliente_nome.trim(), cliente_id: d.cliente_id,
+      tipo: d.tipo, entrega: deliv ? (p.entrega || 'aguardando') : null };
+    if (p.pago) {
+      // comanda paga: o valor recebido não muda, então a taxa também não
+      if (deliv !== ehDelivery(p) && taxaDe(p)) throw new Error('Comanda já paga com taxa de entrega. Cancele o recebimento para mudar o tipo.');
+      return patch;
+    }
+    const taxa = deliv ? lerTaxa(d.taxa) : 0, sub = r2(soma(p.itens) + taxa);
+    return Object.assign(patch, { taxa_entrega: taxa, subtotal: sub, total: sub });
+  });
   fecharSheet(); toast('Comanda atualizada');
 };
 
@@ -1021,6 +1084,7 @@ function textoComanda(p) {
     if (it.obs) l.push(`   Obs: ${it.obs}`);
   });
   if (p.obs) l.push('', `OBS: ${p.obs}`);
+  if (ehDelivery(p)) l.push('', `Taxa de entrega: ${taxaDe(p) ? brl(taxaDe(p)) : 'grátis'}`, `*Total: ${brl(p.pago ? p.total : p.subtotal)}*`);
   return l.join('\n');
 }
 A.comanda = d => {
@@ -1054,6 +1118,7 @@ A.imprimirComanda = () => {
   ${p.itens.map(it => `<div class="i">${it.qtd}x ${esc(it.nome)} ${it.novo ? '<span class="n">NOVO</span>' : ''}</div>
     ${(it.opcoes || []).map(o => `<div class="o">- ${esc(o.nome)}</div>`).join('')}${it.obs ? `<div class="o">Obs: ${esc(it.obs)}</div>` : ''}`).join('')}
   ${p.obs ? `<hr><div><b>OBS:</b> ${esc(p.obs)}</div>` : ''}<hr>
+  ${ehDelivery(p) ? `<div>Taxa de entrega: <b>${taxaDe(p) ? brl(taxaDe(p)) : 'grátis'}</b></div><div class="i">Total: ${brl(p.pago ? p.total : p.subtotal)}</div><hr>` : ''}
   </body></html>`;
   const w = window.open('', '_blank');
   if (w) { w.document.write(html); w.document.close(); w.focus(); setTimeout(() => w.print(), 300); }
@@ -1128,16 +1193,16 @@ A.pronto = async d => {
 // ============================================================
 function resumoCaixa(peds, trocoInicial) {
   const f = { dinheiro: 0, pix: 0, credito: 0, debito: 0 };
-  let total = 0, descontos = 0;
+  let total = 0, descontos = 0, entregas = 0;
   const grupos = new Set();
   peds.forEach(p => {
-    total += +p.total; descontos += +p.desconto;
+    total += +p.total; descontos += +p.desconto; entregas += taxaDe(p);
     (p.pagamentos || []).forEach(x => (f[x.forma] = (f[x.forma] || 0) + +x.valor));
     f.dinheiro -= +p.troco || 0;
     grupos.add(p.pagamento_grupo || p.id);
   });
   Object.keys(f).forEach(k => (f[k] = r2(f[k])));
-  return { vendas: grupos.size, total: r2(total), descontos: r2(descontos), formas: f,
+  return { vendas: grupos.size, total: r2(total), descontos: r2(descontos), entregas: r2(entregas), formas: f,
     troco_inicial: r2(trocoInicial), esperado_dinheiro: r2(+trocoInicial + f.dinheiro) };
 }
 VIEWS.caixa = () => {
@@ -1188,14 +1253,14 @@ A.novaComanda = () => { S.cat = ''; S.buscaProd = ''; abrirSheet(() => {
   const c = S.carrinho;
   const q = {}; c.itens.forEach(i => (q[i.produto_id] = (q[i.produto_id] || 0) + i.qtd));
   const n = c.itens.reduce((s, i) => s + i.qtd, 0);
-  return `${cab('Nova comanda', n ? `${plural(n, 'item', 'itens')} · ${brl(soma(c.itens))}` : 'Toque nos produtos')}
+  return `${cab('Nova comanda', n ? `${plural(n, 'item', 'itens')} · ${brl(totalCarrinho(c))}` : 'Toque nos produtos')}
     ${seletorProdutos('carrinho')}
     <div class="rodape-sheet">
-      <button class="btn sol gg bloco" data-a="revisar" ${n ? '' : 'disabled'}>${n ? `Continuar · ${brl(soma(c.itens))}` : 'Escolha os produtos'}${n ? svg('chevron', 'p') : ''}</button>
+      <button class="btn sol gg bloco" data-a="revisar" ${n ? '' : 'disabled'}>${n ? `Continuar · ${brl(totalCarrinho(c))}` : 'Escolha os produtos'}${n ? svg('chevron', 'p') : ''}</button>
     </div>`;
 }, { dinamica: true }); };
 function telaPdv() {
-  const c = S.carrinho, total = soma(c.itens), ok = c.itens.length > 0;
+  const c = S.carrinho, total = totalCarrinho(c), ok = c.itens.length > 0;
   const n = c.itens.reduce((s, i) => s + i.qtd, 0);
   return `<div class="pdv">
     <section class="pdv-prod" data-rolar="prod">${cab('Nova comanda', 'Clique nos produtos para pôr no pedido')}
@@ -1208,7 +1273,7 @@ function telaPdv() {
       <label class="campo"><span>Observação do pedido (opcional)</span>
         <input class="input" data-i="carObs" value="${esc(c.obs)}" placeholder="ex.: para viagem"></label>
       <div class="pdv-rodape">
-        <div class="total-linha grande"><span>Total</span><span>${brl(total)}</span></div>
+        <div class="total-rodape"><span>Total<small data-tot-det>${c.tipo === 'delivery' ? `com entrega ${taxaCarrinho(c) ? brl(taxaCarrinho(c)) : 'grátis'}` : ''}</small></span><b data-tot-car>${brl(total)}</b></div>
         <button class="btn marca gg bloco" data-a="enviarPedido" ${ok ? '' : 'disabled'}>${svg('chef')}Enviar para a cozinha</button>
         ${tem('admin', 'caixa') ? `<button class="btn suave bloco" data-a="enviarPedido" data-receber="1" ${ok ? '' : 'disabled'}>Enviar e receber agora</button>` : ''}
       </div>
@@ -1316,6 +1381,7 @@ function tabelaResumo(r) {
     <tr><td>Vendas</td><td class="n">${r.vendas}</td></tr>
     ${Object.entries(FORMAS).map(([k, [, n]]) => `<tr><td>${n}${k === 'dinheiro' ? ' <small class="muted">(já sem troco)</small>' : ''}</td><td class="n">${brl(r.formas[k] || 0)}</td></tr>`).join('')}
     <tr><td>Descontos dados</td><td class="n">${brl(r.descontos)}</td></tr>
+    ${r.entregas ? `<tr><td>Taxas de entrega <small class="muted">(já no total)</small></td><td class="n">${brl(r.entregas)}</td></tr>` : ''}
     <tr><td class="forte">Total recebido</td><td class="n forte">${brl(r.total)}</td></tr>
     <tr><td>Troco inicial</td><td class="n">${brl(r.troco_inicial)}</td></tr>
     <tr><td class="forte">Dinheiro que deve ter na gaveta</td><td class="n forte">${brl(r.esperado_dinheiro)}</td></tr>
@@ -1590,6 +1656,7 @@ function abrirPagamento(ids) {
 function calcPag() {
   const peds = S.pag.ids.map(pedido).filter(Boolean);
   const sub = r2(peds.reduce((s, p) => s + +p.subtotal, 0));
+  const taxa = r2(peds.reduce((s, p) => s + taxaDe(p), 0));
   let d = S.pag.tipo === '%' ? sub * num(S.pag.desc) / 100 : num(S.pag.desc);
   d = r2(Math.min(Math.max(d, 0), sub));
   const total = r2(sub - d);
@@ -1602,7 +1669,7 @@ function calcPag() {
   else if (exc > din + 0.001) { estado = 'erro'; msg = 'Passou do total. Só dinheiro pode ter troco.'; }
   else if (exc > 0) { estado = 'troco'; msg = `Troco ${brl(exc)}`; }
   else { estado = 'ok'; msg = 'Valor certo'; }
-  return { peds, sub, d, total, pago, troco: exc > 0 ? exc : 0, estado, msg, pode: ['ok', 'troco'].includes(estado) };
+  return { peds, sub, taxa, d, total, pago, troco: exc > 0 ? exc : 0, estado, msg, pode: ['ok', 'troco'].includes(estado) };
 }
 function sheetPagamento() {
   const c = calcPag(), cx = caixaAberto(), varias = c.peds.length > 1;
@@ -1611,6 +1678,8 @@ function sheetPagamento() {
     ${!cx ? `<div class="painel-caixa fechado" style="margin-bottom:16px"><span class="ponto"></span><div class="txt"><b>Caixa fechado</b><span>Abra para poder receber</span></div>
       <button class="btn verde peq" data-a="abrirCaixa">Abrir</button></div>` : ''}
     ${varias ? `<div class="junta">${c.peds.map(p => `<div class="total-linha"><span>${titulo(p)} <span class="muted">#${p.numero}</span></span><span>${brl(p.subtotal)}</span></div>`).join('')}</div>` : ''}
+    ${c.peds.some(ehDelivery) ? `<div class="total-linha"><span>Itens</span><span>${brl(c.sub - c.taxa)}</span></div>
+      <div class="total-linha"><span>Taxa de entrega</span><span>${c.taxa ? brl(c.taxa) : 'Grátis'}</span></div>` : ''}
     <div class="total-linha"><span>Desconto</span>
       <span style="display:flex;gap:6px;align-items:center">
         <span class="seg"><button class="${S.pag.tipo === 'R$' ? 'sel' : ''}" data-a="pagTipo" data-t="R$">R$</button><button class="${S.pag.tipo === '%' ? 'sel' : ''}" data-a="pagTipo" data-t="%">%</button></span>

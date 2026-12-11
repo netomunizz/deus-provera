@@ -114,6 +114,14 @@ function autorizar(eu, fn, args) {
   if (!['insert', 'update', 'remove'].includes(fn)) return null;
   const t = args[0];
   if (['produtos', 'caixas', 'favoritos'].includes(t) && !admin) return 'Sem permissão';
+  if (t === 'pedidos' && fn !== 'remove') {
+    // taxa de entrega do delivery: de R$ 0 a R$ 20 (vale para todos, até o Administrador)
+    const row = fn === 'insert' ? args[1] : args[2];
+    if (row && Object.hasOwn(row, 'taxa_entrega')) {
+      const v = row.taxa_entrega;
+      if (typeof v !== 'number' || !Number.isFinite(v) || v < 0 || v > 20) return 'A taxa de entrega vai de R$ 0 a R$ 20';
+    }
+  }
   if (admin) return null;
   if (fn === 'remove') return 'Só o Administrador pode apagar';
   if (t === 'pedidos') {

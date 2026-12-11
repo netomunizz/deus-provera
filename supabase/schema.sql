@@ -94,6 +94,10 @@ alter table public.pedidos add column if not exists endereco text;
 alter table public.pedidos add column if not exists entrega text;
 alter table public.pedidos add column if not exists saiu_em timestamptz;
 alter table public.pedidos add column if not exists concluido_em timestamptz;
+-- delivery: quanto foi cobrado pela entrega (de R$ 0 a R$ 20), já somado no subtotal
+alter table public.pedidos add column if not exists taxa_entrega numeric(10,2) not null default 0;
+alter table public.pedidos drop constraint if exists pedidos_taxa_entrega_faixa;
+alter table public.pedidos add constraint pedidos_taxa_entrega_faixa check (taxa_entrega between 0 and 20);
 
 create index if not exists pedidos_criado_idx on public.pedidos (criado_em);
 create index if not exists pedidos_pago_idx   on public.pedidos (pago_em);

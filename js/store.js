@@ -53,7 +53,7 @@ export function favoritosIniciais(produtos) {
 }
 
 const DEFAULTS = {
-  pedidos: { status: 'novo', versao: 0, itens: [], subtotal: 0, desconto: 0, total: 0, pago: false, pagamentos: [], troco: 0, obs: '', mesa: '', pagamento_grupo: null, tipo: 'local', endereco: '', entrega: null },
+  pedidos: { status: 'novo', versao: 0, itens: [], subtotal: 0, desconto: 0, total: 0, pago: false, pagamentos: [], troco: 0, obs: '', mesa: '', pagamento_grupo: null, tipo: 'local', endereco: '', entrega: null, taxa_entrega: 0 },
   produtos: { grupos: [], ativo: true, ordem: 0, demo: false, emoji: '🍽️', imagem_url: null, categoria: '', reajuste_preco: null, reajuste_em: null },
   clientes: { demo: false },
   caixas: { troco_inicial: 0 },

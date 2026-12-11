@@ -1,5 +1,13 @@
 # Registro de mudanças
 
+## 2026-12-11 · Taxa de entrega no delivery
+
+- Ao escolher **Delivery**, o aplicativo pergunta quanto cobrar da entrega (de R$ 0 a R$ 20), com botões rápidos (Grátis, R$ 3, 5, 8 e 10). Sem a taxa, a comanda não sai.
+- A taxa entra no total da comanda, na tela de receber (Itens + Taxa de entrega), no texto para WhatsApp e na impressão do delivery.
+- Dá para mudar a taxa depois em **Mudar** (tipo e cliente). Comanda paga não muda a taxa.
+- O resumo do caixa mostra quanto entrou de taxas de entrega (já somado no total).
+- Banco: coluna nova `taxa_entrega` (começa em 0, aceita só de 0 a 20). Migração em `supabase/migracoes/2026-12-11-taxa-entrega.sql`. O servidor da rede interna também recusa valores fora da faixa.
+
 ## 2026-12-09 · Banco mais fechado (Security Advisor)
 
 Conferido no banco: RLS ligado nas 6 tabelas, nenhuma view, nenhuma chave `service_role` no código, no histórico do Git ou no site publicado (o aplicativo só usa a chave publishable).

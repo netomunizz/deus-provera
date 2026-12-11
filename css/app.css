@@ -994,3 +994,12 @@ body:has(.login) { background: var(--brasa-1, #2a1008); }
   }
 }
 @keyframes folha-entra { from { opacity: .5; translate: 16px 0; } }
+
+/* taxa de entrega do delivery */
+.campo-rs { position: relative; }
+.campo-rs > span { position: absolute; left: 16px; top: 50%; transform: translateY(-50%); font-weight: 700; color: var(--tinta-2); pointer-events: none; }
+.campo-rs .input { padding-left: 50px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.taxas { margin-top: 10px; }
+.taxas .opcao { min-height: 44px; font-variant-numeric: tabular-nums; }
+.total-rodape > span { display: flex; flex-direction: column; line-height: 1.2; }
+.total-rodape small:not(:empty) { font-size: 13px; font-weight: 600; color: var(--tinta-2); margin-top: 2px; }
