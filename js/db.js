@@ -69,7 +69,7 @@ function criarRede() {
     return j.r;
   }
   const metodos = ['listUsuarios', 'criarUsuario', 'atualizarUsuario', 'definirSenha', 'list', 'pedidosRecentes',
-    'pedidosPagosPeriodo', 'pedidosCanceladosPeriodo', 'pedidosDoCaixa', 'insert', 'update', 'remove', 'removeOnde', 'removeTudo', 'pedido'];
+    'pedidosPagosPeriodo', 'pedidosCanceladosPeriodo', 'pedidosDoCaixa', 'caixasPeriodo', 'insert', 'update', 'remove', 'removeOnde', 'removeTudo', 'pedido'];
   const o = Object.fromEntries(metodos.map(m => [m, (...a) => chamar(m, ...a)]));
   let es = null;
   function escutar() {
@@ -209,6 +209,9 @@ async function criarNuvem() {
         .eq('status', 'cancelado').gte('criado_em', ini).lt('criado_em', fim);
       if (error) throw new Error(traduzErro(error.message));
       return count || 0;
+    },
+    async caixasPeriodo(ini, fim) {
+      return ok(await sb.from('caixas').select('*').gte('aberto_em', ini).lt('aberto_em', fim).order('aberto_em', { ascending: false }));
     },
     async pedidosDoCaixa(caixaId) {
       return ok(await sb.from('pedidos').select('*').eq('caixa_id', caixaId).eq('pago', true));

@@ -1,5 +1,14 @@
 # Registro de mudanças
 
+## 2026-12-11 · Relatórios em abas, caixa com relatório e busca por data
+
+- **Relatórios** sempre abrem em **Hoje**. Em um dia só não aparecem os blocos de fim de semana.
+- Três abas: **Resumo de vendas**, **Por cliente** (todos ou um cliente escolhido, com cada compra) e **Por grupo** (vendas por grupo de produto, com os produtos de cada um). Todas usam o período escolhido.
+- **Caixas anteriores:** busca por data.
+- **Relatório do caixa:** imprimir, enviar pelo WhatsApp, copiar ou baixar planilha (abre no Excel). Ao fechar o caixa, o sistema pergunta se quer imprimir ou enviar.
+- **Contar dinheiro** mais compacto, com o total contado sempre à vista.
+- Banco: nada muda. Só uma consulta nova de caixas por data.
+
 ## 2026-12-11 · Melhorias do primeiro dia de uso real
 
 - **Receber mais rápido:** total grande no topo; um toque na forma já põe o valor todo. Dá para dividir com a mesma forma mais de uma vez (2 Pix, 2 cartões...). Desconto fica guardado em "Dar desconto".

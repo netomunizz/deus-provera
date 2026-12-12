@@ -122,6 +122,7 @@ export function criarStore(D, salvar) {
     pedidosCanceladosPeriodo(ini, fim) {
       return D.pedidos.filter(p => p.status === 'cancelado' && p.criado_em >= ini && p.criado_em < fim).length;
     },
+    caixasPeriodo(ini, fim) { return clone(D.caixas.filter(c => c.aberto_em >= ini && c.aberto_em < fim).sort((a, b) => b.aberto_em.localeCompare(a.aberto_em))); },
     pedidosDoCaixa(caixaId) { return clone(D.pedidos.filter(p => p.caixa_id === caixaId && p.pago)); },
     insert(t, row) {
       tab(t);

@@ -96,7 +96,7 @@ function errou(ip) {
 // ---------- permissões ----------
 const ADMIN = ['admin', 'caixa'];
 const SO_ADMIN = new Set(['listUsuarios', 'criarUsuario', 'atualizarUsuario', 'definirSenha', 'removeTudo', 'removeOnde',
-  'pedidosPagosPeriodo', 'pedidosCanceladosPeriodo', 'pedidosDoCaixa']);
+  'pedidosPagosPeriodo', 'pedidosCanceladosPeriodo', 'pedidosDoCaixa', 'caixasPeriodo']);
 const PERMITIDOS = new Set(['list', 'pedidosRecentes', 'pedido', 'insert', 'update', 'remove', ...SO_ADMIN]);
 const CAMPOS_PAGAMENTO = ['pago', 'pago_em', 'pago_por', 'caixa_id', 'pagamento_grupo', 'pagamentos', 'troco', 'desconto'];
 const PROIBIDAS = new Set(['__proto__', 'prototype', 'constructor']);
