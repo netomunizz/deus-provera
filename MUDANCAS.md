@@ -1,5 +1,18 @@
 # Registro de mudanças
 
+## 2026-12-11 · Melhorias do primeiro dia de uso real
+
+- **Receber mais rápido:** total grande no topo; um toque na forma já põe o valor todo. Dá para dividir com a mesma forma mais de uma vez (2 Pix, 2 cartões...). Desconto fica guardado em "Dar desconto".
+- **Troco em notas:** quando tem troco em dinheiro, o sistema mostra quais notas dar (a combinação com menos notas e mais um ou dois jeitos com notas menores).
+- **Comanda paga sai da cozinha sempre**, inclusive em "Enviar e receber agora". Cancelar o recebimento devolve para a cozinha como estava.
+- **Som de comanda nova no caixa:** agora toca também quando a comanda vem de outro aparelho usando o mesmo usuário (antes só tocava se fosse outro usuário).
+- **Fechar caixa:** resumo em cartões (total, cada forma, dinheiro que deve ter na gaveta) e passos 1 e 2. Uma confirmação só.
+- **Caixa gravado** sem conferência aparece como "gravado", não mais "falta conferir".
+- **Comandas excluídas** ficam 30 minutos para voltar; depois somem das listas (continuam contando no relatório de excluídas).
+- **Relatórios:** fim de semana agora é sexta, sábado e domingo. Novo bloco "Por cliente": quanto cada um comprou e o quê.
+- **Cliente novo com um toque:** ao digitar um nome que não existe, aparece "+ Cadastrar". Comanda com nome igual a um cliente cadastrado já fica ligada a ele.
+- Clientes que compraram em 11/12 foram cadastrados (só nome). Nenhuma venda foi alterada.
+
 ## 2026-12-11 · Comanda paga sai da cozinha
 
 - Receber a comanda no caixa agora conta como **tudo entregue**: ela sai da cozinha na hora e aparece como "Entregue + Pago".

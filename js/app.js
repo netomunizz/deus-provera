@@ -90,6 +90,8 @@ const FORMAS = { dinheiro: ['cash', 'Dinheiro'], pix: ['pix', 'Pix'], credito: [
 const caixaAberto = () => S.caixas.find(c => !c.fechado_em) || null;
 const pedido = id => S.pedidos.find(p => p.id === id) || S.pedidosCaixa.find(p => p.id === id);
 const emAberto = p => p && !p.pago && p.status !== 'cancelado';
+// comanda excluída aparece (e pode voltar) só por 30 minutos; depois some das listas
+const recemExcluida = p => p.status === 'cancelado' && !!p.cancelado_em && Date.now() - new Date(p.cancelado_em) < 30 * 60000;
 const naCozinha = p => ['novo', 'preparo', 'pronto'].includes(p.status);
 
 // como a comanda aparece: mesa ou nome; o número é o último recurso
@@ -217,6 +219,7 @@ db.onChange(t => {
   timerRecarga = setTimeout(seguro(async () => {
     const ts = [...filaRecarga]; filaRecarga.clear();
     if (ts.includes('*')) await carregar('*'); else await Promise.all(ts.map(carregar));
+    if (tem('admin', 'caixa') && pagasNaCozinha().length) await tirarPagasDaCozinha();
     atualizarTela();
   }), 250);
 });
@@ -265,10 +268,11 @@ function plim() {
 document.addEventListener('pointerdown', () => {
   try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch { }
 }, { passive: true });
+const criadasAqui = new Set();
 function avisarNovos(lista) {
   const ids = new Set(lista.filter(p => p.status === 'novo').map(p => p.id + ':' + (p.itens || []).length));
-  const eu = S.me.nome || S.me.username;
-  const novas = S.cmdConhecidas ? lista.filter(p => !S.cmdConhecidas.has(p.id) && p.status !== 'cancelado' && !p.pago && p.criado_por !== eu) : [];
+  // só não avisa das comandas lançadas neste aparelho (várias pessoas podem usar o mesmo usuário)
+  const novas = S.cmdConhecidas ? lista.filter(p => !S.cmdConhecidas.has(p.id) && !criadasAqui.has(p.id) && p.status !== 'cancelado' && !p.pago) : [];
   if (novas.length && tem('admin', 'caixa')) {
     plim();
     toast(novas.length > 1 ? `${novas.length} comandas novas chegaram` : `Nova comanda: ${tituloTxt(novas[0])}`);
@@ -821,8 +825,12 @@ function sugestoes(alvo) {
   const c = destino(alvo), t = (c.cliente_nome || '').trim().toLowerCase();
   if (c.cliente_id) return `<span class="opcao sel">${svg('user', 'p')}${esc(c.cliente_nome)}</span>`;
   if (t.length < 2) return '';
-  const achados = S.clientes.filter(x => x.nome.toLowerCase().includes(t)).slice(0, 5);
-  return achados.map(x => `<button class="opcao" data-a="cliEscolher" data-id="${x.id}" data-alvo="${alvo}">${svg('user', 'p')}${esc(x.nome)}</button>`).join('');
+  const n = normNome(c.cliente_nome);
+  const achados = S.clientes.filter(x => normNome(x.nome).includes(n)).slice(0, 5);
+  // nome que ainda não existe: um toque cadastra só com o nome
+  const novo = !S.clientes.some(x => normNome(x.nome) === n)
+    ? `<button class="opcao novo-cli" data-a="cliNovo" data-alvo="${alvo}">${svg('plus', 'p')}Cadastrar "${esc(c.cliente_nome.trim())}"</button>` : '';
+  return achados.map(x => `<button class="opcao" data-a="cliEscolher" data-id="${x.id}" data-alvo="${alvo}">${svg('user', 'p')}${esc(x.nome)}</button>`).join('') + novo;
 }
 A.mesa = d => { Object.assign(destino(d.alvo), { mesa: d.m, tipo: 'local' }); repintarTopo(); };
 A.delivery = d => { Object.assign(destino(d.alvo), { mesa: '', tipo: 'delivery' }); repintarTopo(); };
@@ -830,6 +838,17 @@ I.cliNome = (d, el) => {
   Object.assign(destino(d.alvo), { cliente_nome: el.value, cliente_id: null });
   if (el.value.trim()) el.classList.remove('erro');
   const s = $('#sug-' + d.alvo); if (s) s.innerHTML = sugestoes(d.alvo);
+};
+// nome do cliente sem acento, maiúscula nem espaço sobrando (para achar o mesmo cliente)
+const normNome = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/\s+/g, ' ').trim();
+const clientePorNome = nome => { const n = normNome(nome); return n ? S.clientes.find(x => normNome(x.nome) === n) : null; };
+A.cliNovo = async (d, el) => {
+  const dest = destino(d.alvo), nome = (dest.cliente_nome || '').trim().replace(/\s+/g, ' ');
+  if (nome.length < 2) return;
+  el.disabled = true;
+  let x = clientePorNome(nome);
+  if (!x) { x = await db.insert('clientes', { nome }); S.clientes.push(x); toast(`${nome} cadastrado`); }
+  Object.assign(dest, { cliente_id: x.id, cliente_nome: x.nome }); repintarTopo();
 };
 A.cliEscolher = d => {
   const x = S.clientes.find(c => c.id === d.id);
@@ -901,16 +920,18 @@ A.enviarPedido = async (d, el) => {
   if (!c.itens.length || faltaNome('carrinho') || faltaTaxa('carrinho')) return;
   el.disabled = true;
   const taxa = taxaCarrinho(c), total = totalCarrinho(c);
+  if (!c.cliente_id) { const x = clientePorNome(c.cliente_nome); if (x) c.cliente_id = x.id; }
   const p = await db.insert('pedidos', {
     cliente_id: c.cliente_id, cliente_nome: (c.cliente_nome || '').trim(), mesa: (c.mesa || '').trim(), obs: (c.obs || '').trim(),
     tipo: c.tipo || 'local', endereco: '', entrega: c.tipo === 'delivery' ? 'aguardando' : null,
     taxa_entrega: taxa, itens: c.itens, status: 'novo', criado_por: S.me.nome || S.me.username, subtotal: total, total,
   });
+  criadasAqui.add(p.id);
   S.pedidos.push(p);
   S.carrinho = novoCarrinho();
   await fecharTodas(); render();
   toast(`${tituloTxt(p)} enviado para a cozinha`);
-  if (d.receber) A.cobrar({ id: p.id, cozinha: true });
+  if (d.receber) A.cobrar({ id: p.id });
 };
 
 // ---------- alterações em pedidos ----------
@@ -1007,6 +1028,7 @@ A.etapa = async d => {
 };
 A.restaurar = async d => {
   const p = pedido(d.id);
+  if (!recemExcluida(p)) { toast('Passou de 30 minutos: essa comanda não volta mais', true); return; }
   const status = p.itens.length && p.itens.every(i => i.entregue) ? 'entregue' : 'novo';
   await salvarPedido(p.id, { status, cancelado_em: null, cancelado_por: null });
   toast(`${tituloTxt(p)} voltou para as comandas abertas`);
@@ -1048,7 +1070,7 @@ function sheetComanda() {
         <button class="btn suave" data-a="comanda" data-id="${p.id}">${svg('printer', 'p')}Imprimir</button>
         ${p.pago && caixa ? `<button class="btn perigo" data-a="cancelarBaixa" data-id="${p.id}">${svg('undo', 'p')}Cancelar venda</button>` : ''}
         ${emAberto(p) ? `<button class="btn perigo" data-a="excluirComanda" data-id="${p.id}">${svg('trash', 'p')}Excluir</button>` : ''}
-        ${p.status === 'cancelado' ? `<button class="btn verde" data-a="restaurar" data-id="${p.id}">${svg('undo', 'p')}Voltar comanda</button>` : ''}
+        ${recemExcluida(p) ? `<button class="btn verde" data-a="restaurar" data-id="${p.id}">${svg('undo', 'p')}Voltar comanda</button>` : ''}
       </div>
     </div>`;
 }
@@ -1154,8 +1176,8 @@ VIEWS.pedidos = () => {
     abertas: ['Abertas', emAberto],
     entregar: ['A entregar', p => naCozinha(p)],
     delivery: ['Delivery', p => ehDelivery(p) && p.status !== 'cancelado' && p.entrega !== 'concluida'],
-    hoje: ['Todas de hoje', p => p.dia === hoje],
-    excluidas: ['Excluídas', p => p.status === 'cancelado' && p.dia === hoje],
+    hoje: ['Todas de hoje', p => p.dia === hoje && (p.status !== 'cancelado' || recemExcluida(p))],
+    excluidas: ['Excluídas', recemExcluida],
   };
   if (!filtros[S.filtroPedidos]) S.filtroPedidos = 'abertas';
   const [, fn] = filtros[S.filtroPedidos];
@@ -1228,7 +1250,7 @@ VIEWS.caixa = () => {
   const r = cx ? resumoCaixa(S.pedidosCaixa, cx.troco_inicial) : null;
   const anteriores = S.caixas.filter(c => c.fechado_em).slice(0, 8);
   const pagas = S.pedidosCaixa.filter(p => p.pago && p.pago_em).sort((a, b) => b.pago_em.localeCompare(a.pago_em));
-  const excluidas = S.pedidos.filter(p => p.status === 'cancelado' && p.dia === hojeStr());
+  const excluidas = S.pedidos.filter(recemExcluida);
   return `<div class="caixa-topo">${cx ? `<div class="faixa-caixa"><span class="ponto"></span>
         <button class="info" data-a="resumoCaixa"><span><small>Aberto desde ${hora(cx.aberto_em)}</small><b>${brl(r.total)}</b></span></button>
         <button class="btn peq suave so-ico" data-a="contarDinheiro" aria-label="Calculadora de dinheiro" title="Contar dinheiro">${svg('calc')}</button>
@@ -1251,7 +1273,7 @@ VIEWS.caixa = () => {
         <button class="btn peq suave" data-a="editarVenda" data-id="${p.id}" aria-label="Editar venda de ${esc(tituloTxt(p))}">${svg('pencil', 'p')}Editar</button>
         <button class="btn peq perigo" data-a="cancelarBaixa" data-id="${p.id}" aria-label="Cancelar venda de ${esc(tituloTxt(p))}">${svg('undo', 'p')}Cancelar</button></div>`).join('')}</div>` : ''}
     ${excluidas.length ? `<h3 class="subtitulo">Excluídas hoje <span class="conta">${excluidas.length}</span></h3>
-      <p class="muted pequeno" style="margin:-4px 2px 10px">Toque para ver. Dá para voltar a comanda se foi excluída por engano.</p>
+      <p class="muted pequeno" style="margin:-4px 2px 10px">Toque para ver. Dá para voltar a comanda em até 30 minutos; depois ela some daqui.</p>
       <div class="cmds">${excluidas.map(p => linhaComanda(p)).join('')}</div>` : ''}
     ${anteriores.length ? `<h3 class="subtitulo">Caixas anteriores</h3>
       <div class="lista-c">${anteriores.map(c => {
@@ -1337,9 +1359,7 @@ F.abrirCaixa = async f => {
 const pagasNaCozinha = () => S.pedidos.filter(p => p.pago && naCozinha(p));
 async function tirarPagasDaCozinha() {
   for (const p of pagasNaCozinha()) {
-    await mudarPedido(p.id, x => x.pago && naCozinha(x)
-      ? { itens: x.itens.map(i => ({ ...i, entregue: true, novo: false })), status: 'entregue', entregue_em: agoraISO(), entregue_por: S.me.nome }
-      : null).catch(() => { });
+    await mudarPedido(p.id, x => x.pago && naCozinha(x) ? entregarAoPagar(x) : null).catch(() => { });
   }
 };
 A.fecharCaixa = async () => {
@@ -1349,10 +1369,12 @@ A.fecharCaixa = async () => {
   const abertas = S.pedidos.filter(emAberto).length, presas = pagasNaCozinha().length;
   S.fc = { cx, r }; S.cont = {};
   abrirSheet(() => `${cab('Fechar caixa', `Aberto em ${dataHora(cx.aberto_em)} por ${esc(cx.aberto_por || '')}`)}
+    <h4 class="passo-fc"><i>1</i>O que o sistema registrou</h4>
     ${tabelaResumo(r)}
     ${abertas ? `<div class="obs" style="margin-top:12px">${svg('alert', 'p')}${plural(abertas, 'comanda continua aberta', 'comandas continuam abertas')} para o próximo caixa.</div>` : ''}
     ${presas ? `<div class="obs" style="margin-top:12px">${svg('alert', 'p')}${plural(presas, 'comanda paga ainda está', 'comandas pagas ainda estão')} na cozinha. Ao fechar, ${presas > 1 ? 'elas saem' : 'ela sai'} da fila.</div>` : ''}
     <form data-f="fecharCaixa" style="margin-top:16px">
+      <h4 class="passo-fc"><i>2</i>Confira o que tem de verdade</h4>
       ${blocoConferencia(r)}
       <label class="campo"><span>Observação (opcional)</span><input class="input" name="obs"></label>
       <button class="btn marca gg bloco" type="submit">${svg('lock')}Fechar caixa</button></form>`);
@@ -1392,15 +1414,12 @@ A.recarregar = () => location.reload();
 document.addEventListener('error', e => { if (e.target?.tagName === 'IMG') e.target.style.visibility = 'hidden'; }, true);
 A.limparCont = () => { S.cont = {}; repintarTopo(); };
 function tabelaResumo(r) {
-  return `<div class="cartao"><table class="tabela">
-    <tr><td>Vendas</td><td class="n">${r.vendas}</td></tr>
-    ${Object.entries(FORMAS).map(([k, [, n]]) => `<tr><td>${n}${k === 'dinheiro' ? ' <small class="muted">(já sem troco)</small>' : ''}</td><td class="n">${brl(r.formas[k] || 0)}</td></tr>`).join('')}
-    <tr><td>Descontos dados</td><td class="n">${brl(r.descontos)}</td></tr>
-    ${r.entregas ? `<tr><td>Taxas de entrega <small class="muted">(já no total)</small></td><td class="n">${brl(r.entregas)}</td></tr>` : ''}
-    <tr><td class="forte">Total recebido</td><td class="n forte">${brl(r.total)}</td></tr>
-    <tr><td>Troco inicial</td><td class="n">${brl(r.troco_inicial)}</td></tr>
-    <tr><td class="forte">Dinheiro que deve ter na gaveta</td><td class="n forte">${brl(r.esperado_dinheiro)}</td></tr>
-  </table></div>`;
+  const extra = [`${plural(r.vendas, 'venda', 'vendas')}`, r.descontos ? `descontos − ${brl(r.descontos)}` : '', r.entregas ? `entregas ${brl(r.entregas)}` : ''].filter(Boolean).join(' · ');
+  return `<div class="resumo-cx">
+    <div class="rc-total"><span>Total recebido</span><b>${brl(r.total)}</b><small>${extra}</small></div>
+    <div class="rc-formas">${Object.entries(FORMAS).map(([k, [ic, n]]) => `<div class="rc-forma ${(r.formas[k] || 0) ? '' : 'zero'}">${svg(ic, 'p')}<span>${n}${k === 'dinheiro' ? '<small>já sem troco</small>' : ''}</span><b>${brl(r.formas[k] || 0)}</b></div>`).join('')}</div>
+    <div class="rc-gaveta"><span>${svg('wallet', 'p')}Dinheiro que deve ter na gaveta<small>troco inicial ${brl(r.troco_inicial)} + dinheiro ${brl(r.formas.dinheiro || 0)}</small></span><b>${brl(r.esperado_dinheiro)}</b></div>
+  </div>`;
 }
 // ---------- conferência do caixa: na hora de fechar ou depois ----------
 const CONF = [['dinheiro', 'Dinheiro na gaveta', 'já com o troco inicial'], ['pix', 'Pix', 'o que caiu na conta'],
@@ -1436,8 +1455,7 @@ F.fecharCaixa = async f => {
   const peds = await db.pedidosDoCaixa(cx.id);
   const resumo = resumoCaixa(peds, cx.troco_inicial);
   const conf = lerConferencia(f, resumo);
-  if (!conf && !confirm('Fechar sem conferir? Depois dá para conferir em Caixas anteriores.')) return;
-  if (!confirm('Confirmar o fechamento do caixa?')) return;
+  if (!confirm(conf ? 'Fechar o caixa agora?' : 'Fechar sem conferir? Depois dá para conferir em Caixas anteriores.')) return;
   await db.update('caixas', cx.id, {
     fechado_em: agoraISO(), fechado_por: S.me.nome, obs: f.obs.value.trim() || null,
     dinheiro_contado: conf?.itens.dinheiro ? conf.itens.dinheiro.conferido : null,
@@ -1474,7 +1492,7 @@ function tabelaConferencia(c) {
 }
 const situacaoConf = c => {
   const it = c.conferencia?.itens;
-  if (!it && c.dinheiro_contado == null) return 'falta conferir';
+  if (!it && c.dinheiro_contado == null) return c.gravado_em ? 'gravado' : 'falta conferir';
   const difs = it ? Object.values(it).map(x => r2(x.conferido - x.esperado)) : [r2(c.dinheiro_contado - (c.resumo?.esperado_dinheiro || 0))];
   return difs.every(x => x === 0) ? 'conferido' : 'com diferença';
 };
@@ -1658,12 +1676,11 @@ A.evSalvar = async (d, el) => {
 };
 
 // ---------- receber (uma ou várias comandas) ----------
-A.cobrar = d => abrirPagamento([d.id], { manterCozinha: !!d.cozinha });
-// manterCozinha: pedido recebido na hora de enviar ("Enviar e receber agora"): a cozinha ainda vai fazer
-function abrirPagamento(ids, op = {}) {
+A.cobrar = d => abrirPagamento([d.id]);
+function abrirPagamento(ids) {
   const peds = ids.map(pedido).filter(emAberto);
   if (!peds.length) { toast('Essa comanda não está mais aberta', true); return; }
-  S.pag = { ids: peds.map(p => p.id), tipo: 'R$', desc: '', pags: [], foco: null, manterCozinha: !!op.manterCozinha };
+  S.pag = { ids: peds.map(p => p.id), tipo: 'R$', desc: '', pags: [], foco: null };
   abrirSheet(sheetPagamento, {
     dinamica: true,
     depois: sh => { const i = sh.querySelector('[data-foco]'); if (i) { i.focus(); i.select(); S.pag.foco = null; } },
@@ -1690,22 +1707,46 @@ function calcPag() {
 function sheetPagamento() {
   const c = calcPag(), cx = caixaAberto(), varias = c.peds.length > 1;
   const titulos = c.peds.map(p => titulo(p) + (p.mesa && p.cliente_nome ? ` (${esc(p.cliente_nome)})` : '')).join(', ');
+  const detalhe = [c.taxa || c.peds.some(ehDelivery) ? `itens ${brl(c.sub - c.taxa)} + entrega ${c.taxa ? brl(c.taxa) : 'grátis'}` : '', c.d ? `desconto − ${brl(c.d)}` : ''].filter(Boolean).join(' · ');
   return `${cab(varias ? `Receber ${c.peds.length} comandas` : 'Receber', titulos)}
     ${!cx ? `<div class="painel-caixa fechado" style="margin-bottom:16px"><span class="ponto"></span><div class="txt"><b>Caixa fechado</b><span>Abra para poder receber</span></div>
       <button class="btn verde peq" data-a="abrirCaixa">Abrir</button></div>` : ''}
     ${varias ? `<div class="junta">${c.peds.map(p => `<div class="total-linha"><span>${titulo(p)} <span class="muted">#${p.numero}</span></span><span>${brl(p.subtotal)}</span></div>`).join('')}</div>` : ''}
-    ${c.peds.some(ehDelivery) ? `<div class="total-linha"><span>Itens</span><span>${brl(c.sub - c.taxa)}</span></div>
-      <div class="total-linha"><span>Taxa de entrega</span><span>${c.taxa ? brl(c.taxa) : 'Grátis'}</span></div>` : ''}
-    <div class="total-linha"><span>Desconto</span>
+    <div class="pag-total"><span>Total a receber</span><b id="pag-total">${brl(c.total)}</b><small id="pag-det">${detalhe}</small></div>
+    <div class="bloco-sheet" style="margin-top:14px"><h4>Como vai pagar?</h4>
+      <p class="muted pequeno dica-pag">${S.pag.pags.length ? 'Dividiu? Toque de novo na forma para pôr outra parte (ex.: 2 Pix).' : 'Um toque já põe o valor todo.'}</p>
+      <div class="formas">${Object.entries(FORMAS).map(([k, [ic, n]]) => { const q = S.pag.pags.filter(x => x.forma === k).length;
+        return `<button class="forma ${q ? 'sel' : ''}" data-a="pagAdd" data-f="${k}">${svg(ic)}${n}${q > 1 ? `<span class="qf">${q}×</span>` : ''}</button>`; }).join('')}</div></div>
+    <div id="pag-lista">${S.pag.pags.map((x, i) => linhaPag(x, i, c)).join('')}</div>
+    <div id="pag-resumo" class="resumo-pag ${c.estado}">${resumoPagHtml(c)}</div>
+    <details class="pag-desc" ${S.pag.desc ? 'open' : ''}><summary>${svg('minus', 'p')}Dar desconto${c.d ? ` <b>− ${brl(c.d)}</b>` : ''}</summary>
+      <div class="total-linha"><span>Desconto</span>
       <span style="display:flex;gap:6px;align-items:center">
         <span class="seg"><button class="${S.pag.tipo === 'R$' ? 'sel' : ''}" data-a="pagTipo" data-t="R$">R$</button><button class="${S.pag.tipo === '%' ? 'sel' : ''}" data-a="pagTipo" data-t="%">%</button></span>
-        <input class="input" style="width:96px;min-height:46px;text-align:right" inputmode="decimal" placeholder="0" value="${esc(S.pag.desc)}" data-i="pagDesc"></span></div>
-    <div class="total-linha grande"><span>Total</span><span id="pag-total">${brl(c.total)}</span></div>
-    <div class="bloco-sheet" style="margin-top:14px"><h4>Como vai pagar?</h4>
-      <div class="formas">${Object.entries(FORMAS).map(([k, [ic, n]]) => `<button class="forma ${S.pag.pags.some(x => x.forma === k) ? 'sel' : ''}" data-a="pagAdd" data-f="${k}">${svg(ic)}${n}</button>`).join('')}</div></div>
-    <div id="pag-lista">${S.pag.pags.map((x, i) => linhaPag(x, i, c)).join('')}</div>
-    <div id="pag-resumo" class="resumo-pag ${c.estado}">${c.msg}</div>
+        <input class="input" style="width:96px;min-height:46px;text-align:right" inputmode="decimal" placeholder="0" value="${esc(S.pag.desc)}" data-i="pagDesc"></span></div></details>
     <div class="rodape-sheet"><button class="btn verde gg bloco" id="pag-ok" data-a="pagConfirmar" ${c.pode && cx ? '' : 'disabled'}>${svg('check')}Confirmar recebimento</button></div>`;
+}
+// troco em notas: a combinação com menos notas e mais 1 ou 2 jeitos com notas menores
+const CEDULAS = [200, 100, 50, 20, 10, 5, 2], MOEDAS_T = [1, 0.5, 0.25, 0.1, 0.05];
+function quebrar(valor, lista) {
+  let resto = Math.round(valor * 100); const r = [];
+  for (const v of lista) { const c = Math.round(v * 100), q = Math.floor(resto / c); if (q) { r.push([v, q]); resto -= q * c; } }
+  return resto ? null : r;
+}
+const txtNotas = r => r.map(([v, q]) => `${q} ${v >= 2 ? (q > 1 ? 'notas' : 'nota') : (q > 1 ? 'moedas' : 'moeda')} de ${brl(v)}`).join(' + ');
+function trocoEmNotas(troco) {
+  if (!(troco > 0)) return [];
+  const todas = [...CEDULAS, ...MOEDAS_T], jeitos = [];
+  const add = r => { if (r && !jeitos.some(j => JSON.stringify(j) === JSON.stringify(r)) && r.reduce((s, [, q]) => s + q, 0) <= 12) jeitos.push(r); };
+  add(quebrar(troco, todas));
+  // sem a nota maior da primeira opção (ex.: 30 = 20 + 10, ou 3 de 10, ou 6 de 5)
+  for (const so of [10, 5, 2]) if (so < troco) add(quebrar(troco, [so, ...MOEDAS_T]));
+  return jeitos.slice(0, 3);
+}
+function resumoPagHtml(c) {
+  if (c.estado !== 'troco') return c.msg;
+  const j = trocoEmNotas(c.troco);
+  return `${c.msg}${j.length ? `<span class="notas-troco"><span>Dê ${txtNotas(j[0])}</span>${j.slice(1).map(x => `<span class="ou">ou ${txtNotas(x)}</span>`).join('')}</span>` : ''}`;
 }
 function linhaPag(x, i, c) {
   let notas = '';
@@ -1713,29 +1754,29 @@ function linhaPag(x, i, c) {
     const outros = r2(S.pag.pags.reduce((s, y, j) => s + (j === i ? 0 : num(y.valor)), 0));
     const resta = r2(Math.max(0, c.total - outros));
     const cedulas = [5, 10, 20, 50, 100, 200].filter(v => v > resta).slice(0, 3);
-    notas = `<div class="notas">${resta > 0 ? `<button data-a="pagNota" data-ix="${i}" data-v="${resta}">Exato</button>` : ''}
+    notas = `<div class="notas"><span class="muted pequeno">Cliente deu:</span>${resta > 0 ? `<button data-a="pagNota" data-ix="${i}" data-v="${resta}">Exato</button>` : ''}
       ${cedulas.map(v => `<button data-a="pagNota" data-ix="${i}" data-v="${v}">${brl(v)}</button>`).join('')}</div>`;
   }
-  return `<div class="pag-linha"><span class="nome">${svg(FORMAS[x.forma][0], 'p')}${FORMAS[x.forma][1]}</span>
-      <input class="input" inputmode="decimal" value="${esc(x.valor)}" data-i="pagVal" data-ix="${i}" ${i === S.pag.foco ? 'data-foco' : ''} aria-label="Valor em ${FORMAS[x.forma][1]}">
-      <button class="lixo" data-a="pagDel" data-ix="${i}" aria-label="Tirar ${FORMAS[x.forma][1]}">${svg('trash')}</button></div>${notas}`;
+  const mesma = S.pag.pags.filter(y => y.forma === x.forma), n = mesma.length > 1 ? ` ${mesma.indexOf(x) + 1}` : '';
+  return `<div class="pag-linha"><span class="nome">${svg(FORMAS[x.forma][0], 'p')}${FORMAS[x.forma][1]}${n}</span>
+      <input class="input" inputmode="decimal" value="${esc(x.valor)}" data-i="pagVal" data-ix="${i}" ${i === S.pag.foco ? 'data-foco' : ''} aria-label="Valor em ${FORMAS[x.forma][1]}${n}">
+      <button class="lixo" data-a="pagDel" data-ix="${i}" aria-label="Tirar ${FORMAS[x.forma][1]}${n}">${svg('trash')}</button></div>${notas}`;
 }
 function atualizarPag() {
   const c = calcPag(), cx = caixaAberto();
   $('#pag-total').textContent = brl(c.total);
   const r = $('#pag-resumo');
-  r.className = 'resumo-pag ' + c.estado; r.textContent = c.msg;
+  r.className = 'resumo-pag ' + c.estado; r.innerHTML = resumoPagHtml(c);
   $('#pag-ok').disabled = !(c.pode && cx);
 }
 A.pagTipo = d => { S.pag.tipo = d.t; repintarTopo(); };
 I.pagDesc = (d, el) => { S.pag.desc = el.value; atualizarPag(); };
 I.pagVal = (d, el) => { S.pag.pags[+d.ix].valor = el.value; atualizarPag(); };
+// cada toque numa forma abre uma linha nova (dá para pagar com 2 Pix, 2 cartões...), já com o que falta
 A.pagAdd = d => {
-  const ex = S.pag.pags.findIndex(x => x.forma === d.f);
-  if (ex >= 0) { S.pag.foco = ex; repintarTopo(); return; }
   const c = calcPag(), falta = r2(c.total - c.pago);
   S.pag.pags.push({ forma: d.f, valor: falta > 0 ? fmtNum(falta) : '' });
-  S.pag.foco = d.f === 'dinheiro' ? null : S.pag.pags.length - 1;
+  S.pag.foco = d.f === 'dinheiro' && !S.pag.pags.slice(0, -1).length ? null : S.pag.pags.length - 1;
   repintarTopo();
 };
 A.pagNota = d => { S.pag.pags[+d.ix].valor = fmtNum(+d.v); repintarTopo(); };
@@ -1778,7 +1819,7 @@ A.pagConfirmar = async (d, el) => {
             pago: true, pago_em: agora, pago_por: S.me.nome, caixa_id: cx.id, pagamento_grupo: grupo,
             desconto: descs[i], total: totais[i], troco: trocos[i],
             pagamentos: pags.map((x, j) => ({ forma: x.forma, valor: porForma[j][i] })).filter(x => x.valor > 0),
-            ...(S.pag.manterCozinha ? {} : entregarAoPagar(atual)),
+            ...entregarAoPagar(atual), // pagou = tudo entregue: sai da cozinha
           }, { versao: atual.versao || 0 });
           break;
         } catch (e) { if (e.message !== 'CONFLITO' || tentativa >= 4) throw e; }
@@ -1817,20 +1858,20 @@ A.cancelarBaixa = async d => {
 // ============================================================
 //  Tela: Relatórios
 // ============================================================
-// A lanchonete abre quase só sábado e domingo: o resumo gira em torno do fim de semana.
+// A lanchonete abre quase só sexta, sábado e domingo: o resumo gira em torno do fim de semana.
 const DIA = 864e5;
 const meiaNoite = d => { const x = new Date(d); x.setHours(0, 0, 0, 0); return x; };
 const maisDias = (d, n) => { const x = new Date(d); x.setDate(x.getDate() + n); return x; };
 // sábado do fim de semana atual (ou do último, se hoje for dia de semana)
-const sabadoDe = d => { const x = meiaNoite(d); return maisDias(x, -((x.getDay() + 1) % 7)); };
+const sextaDe = d => { const x = meiaNoite(d); return maisDias(x, -((x.getDay() + 2) % 7)); };
 const ddmm = d => `${String(d.getDate()).padStart(2, '0')}/${String(d.getMonth() + 1).padStart(2, '0')}`;
 const SEMANAL = ['fds', 'fdsAnt', '4fds', 'hoje', 'ontem'];
 function periodo(k) {
-  const d0 = meiaNoite(new Date()), sab = sabadoDe(d0);
+  const d0 = meiaNoite(new Date()), sex = sextaDe(d0);
   switch (k) {
-    case 'fds': return [sab, maisDias(sab, 2)];
-    case 'fdsAnt': return [maisDias(sab, -7), maisDias(sab, -5)];
-    case '4fds': return [maisDias(sab, -21), maisDias(sab, 2)];
+    case 'fds': return [sex, maisDias(sex, 3)];
+    case 'fdsAnt': return [maisDias(sex, -7), maisDias(sex, -4)];
+    case '4fds': return [maisDias(sex, -21), maisDias(sex, 3)];
     case 'hoje': return [d0, maisDias(d0, 1)];
     case 'ontem': return [maisDias(d0, -1), d0];
     case 'mes': return [new Date(d0.getFullYear(), d0.getMonth(), 1), maisDias(d0, 1)];
@@ -1851,7 +1892,7 @@ async function carregarRelatorio() {
   try {
     const [ini, fim] = periodo(S.rel.periodo);
     const [aIni] = anterior(S.rel.periodo, ini, fim);
-    const tIni = maisDias(sabadoDe(maisDias(fim, -1)), -7 * 7); // 8 fins de semana para a tendência
+    const tIni = maisDias(sextaDe(maisDias(fim, -1)), -7 * 7); // 8 fins de semana para a tendência
     const de = new Date(Math.min(aIni, tIni, ini));
     const [todos, cancelados] = await Promise.all([db.pedidosPagosPeriodo(de.toISOString(), fim.toISOString()), db.pedidosCanceladosPeriodo(ini.toISOString(), fim.toISOString())]);
     S.rel.dados = { todos, cancelados, ini, fim };
@@ -1903,10 +1944,10 @@ VIEWS.relatorios = () => {
     const r = numerosDe(peds), a = numerosDe(entre(D.todos, aIni, aFim));
     const comp = ['fds', 'fdsAnt'].includes(k) ? 'vs. fim de semana anterior' : k === '4fds' ? 'vs. 4 anteriores' : k === 'hoje' ? 'vs. mesmo dia semana passada' : 'vs. período anterior';
     // sábado, domingo e dias de semana
-    const porDia = { 6: [], 0: [], x: [] };
-    peds.forEach(p => { const w = new Date(p.pago_em).getDay(); (w === 6 || w === 0 ? porDia[w] : porDia.x).push(p); });
+    const porDia = { 5: [], 6: [], 0: [], x: [] };
+    peds.forEach(p => { const w = new Date(p.pago_em).getDay(); ([5, 6, 0].includes(w) ? porDia[w] : porDia.x).push(p); });
     const nd = ps => numerosDe(ps);
-    const sab = nd(porDia[6]), dom = nd(porDia[0]), sem = nd(porDia.x);
+    const sex = nd(porDia[5]), sab = nd(porDia[6]), dom = nd(porDia[0]), sem = nd(porDia.x);
     // movimento por hora (hora em que a comanda foi lançada)
     const horas = {};
     peds.forEach(p => { const h = new Date(p.criado_em || p.pago_em).getHours(); horas[h] = (horas[h] || 0) + 1; });
@@ -1915,8 +1956,8 @@ VIEWS.relatorios = () => {
     const colHoras = []; for (let h = h0; h <= h1; h++) colHoras.push({ n: `${h}h`, v: horas[h] || 0 });
     const pico = colHoras.reduce((m, c) => c.v > m.v ? c : m, { v: 0 });
     // últimos 8 fins de semana
-    const ultSab = sabadoDe(maisDias(fim, -1));
-    const tend = []; for (let i = 7; i >= 0; i--) { const s0 = maisDias(ultSab, -7 * i); const ps = entre(D.todos, s0, maisDias(s0, 2)); tend.push({ n: ddmm(s0), v: r2(ps.reduce((s, p) => s + +p.total, 0)), extra: plural(ps.length, 'venda', 'vendas') }); }
+    const ultSex = sextaDe(maisDias(fim, -1));
+    const tend = []; for (let i = 7; i >= 0; i--) { const s0 = maisDias(ultSex, -7 * i); const ps = entre(D.todos, s0, maisDias(s0, 3)); tend.push({ n: ddmm(s0), v: r2(ps.reduce((s, p) => s + +p.total, 0)), extra: plural(ps.length, 'venda', 'vendas') }); }
     // produtos
     const mais = {};
     peds.forEach(p => p.itens.forEach(i => { const m = (mais[i.nome] = mais[i.nome] || { q: 0, v: 0 }); m.q += i.qtd; m.v += i.preco * i.qtd; }));
@@ -1932,8 +1973,8 @@ VIEWS.relatorios = () => {
         <div><span>Vendas</span><b>${r.vendas}</b>${delta(r.vendas, a.vendas, comp)}</div>
         <div><span>Valor médio</span><b>${brl(r.medio)}</b>${delta(r.medio, a.medio, comp)}</div>
         <div><span>Itens vendidos</span><b>${r.itens}</b>${delta(r.itens, a.itens, comp)}</div></div>
-      <h3 class="subtitulo">Sábado e domingo</h3>
-      <div class="dias-fds">${cartaoDia('Sábado', sab)}${cartaoDia('Domingo', dom)}</div>
+      <h3 class="subtitulo">Sexta, sábado e domingo</h3>
+      <div class="dias-fds tres">${cartaoDia('Sexta', sex)}${cartaoDia('Sábado', sab)}${cartaoDia('Domingo', dom)}</div>
       ${sem.vendas ? `<p class="muted pequeno" style="margin:8px 2px 0">Fora do fim de semana: <b>${brl(sem.total)}</b> em ${plural(sem.vendas, 'venda', 'vendas')}.</p>` : ''}
       <h3 class="subtitulo">Últimos fins de semana</h3>
       <div class="cartao">${colunas(tend, { destaque: 7, media: true })}<p class="muted pequeno legenda-g">Total vendido em cada fim de semana, em reais. Em vermelho, o escolhido. A linha tracejada é a média: <b>${brl(tend.filter(t => t.v).reduce((s2, t, _, a2) => s2 + t.v / a2.length, 0))}</b>.</p></div>
@@ -1943,6 +1984,8 @@ VIEWS.relatorios = () => {
       <div class="cartao">${hbarras(Object.entries(FORMAS).map(([f, [ic, n]]) => ({ n, ic, v: r.formas[f] || 0, txt: brl(r.formas[f] || 0), sub: `${r.total ? Math.round((r.formas[f] || 0) / r.total * 100) : 0}%` })))}</div>
       <h3 class="subtitulo">Mesa e balcão × delivery</h3>
       <div class="cartao">${hbarras([{ n: 'Mesa e balcão', ic: 'store', v: somaT(balc), txt: brl(somaT(balc)), sub: plural(balc.length, 'venda', 'vendas') }, { n: 'Delivery', ic: 'bike', v: somaT(deliv), txt: brl(somaT(deliv)), sub: plural(deliv.length, 'venda', 'vendas') }])}</div>
+      <h3 class="subtitulo">Por cliente</h3>
+      ${blocoClientes(peds)}
       <h3 class="subtitulo">Mais vendidos</h3>
       ${top.length ? `<div class="cartao">${hbarras(top.map(([n, m], i) => ({ n: esc(n), rank: i + 1, v: m.q, txt: `${m.q}×`, sub: brl(m.v) })))}</div>` : vazio('box', 'Sem vendas no período')}
       <p class="muted pequeno" style="margin-top:14px">Comandas excluídas no período: <b>${D.cancelados}</b>. Os valores contam pela data do recebimento.</p>`;
@@ -1953,6 +1996,60 @@ VIEWS.relatorios = () => {
       <label class="campo"><span>De</span><input class="input" type="date" value="${S.rel.ini}" data-c="relIni"></label>
       <label class="campo"><span>Até</span><input class="input" type="date" value="${S.rel.fim}" data-c="relFim"></label></div>` : ''}
     ${corpo}`;
+};
+// ---------- compras por cliente (cadastro ou nome escrito na comanda) ----------
+function chaveCliente(p) {
+  const x = (p.cliente_id && S.clientes.find(c => c.id === p.cliente_id)) || clientePorNome(p.cliente_nome);
+  if (x) return { k: 'id:' + x.id, nome: x.nome, cad: true };
+  const n = normNome(p.cliente_nome);
+  return n ? { k: 'n:' + n, nome: p.cliente_nome.trim(), cad: false } : null;
+}
+function comprasPorCliente(peds) {
+  const m = new Map();
+  peds.forEach(p => {
+    const ch = chaveCliente(p); if (!ch) return;
+    const c = m.get(ch.k) || { ...ch, total: 0, compras: 0, prods: {}, datas: [] };
+    c.total = r2(c.total + +p.total); c.compras++; c.datas.push(p.pago_em);
+    p.itens.forEach(i => { const q = (c.prods[i.nome] = c.prods[i.nome] || { q: 0, v: 0 }); q.q += i.qtd; q.v = r2(q.v + i.preco * i.qtd); });
+    m.set(ch.k, c);
+  });
+  return [...m.values()].sort((a, b) => b.total - a.total);
+}
+function blocoClientes(peds) {
+  const lista = comprasPorCliente(peds);
+  if (!lista.length) return vazio('users', 'Nenhuma venda com nome de cliente');
+  const semCad = lista.filter(c => !c.cad).length;
+  return `<div class="lista-c">${lista.map(c => {
+    const top = Object.entries(c.prods).sort((a, b) => b[1].q - a[1].q).slice(0, 2).map(([n, x]) => `${x.q}× ${esc(n)}`).join(', ');
+    return `<button class="linha-c" data-a="relCliente" data-k="${esc(c.k)}"><span class="meio"><b>${esc(c.nome)}${c.cad ? '' : ' <small class="muted">(sem cadastro)</small>'}</b>
+      <span>${plural(c.compras, 'compra', 'compras')} · ${top}</span></span><span class="fim">${brl(c.total)}</span>${svg('chevron', 'p')}</button>`;
+  }).join('')}</div>
+  ${semCad ? `<p class="muted pequeno" style="margin:8px 2px 0">${plural(semCad, 'nome ainda não está cadastrado', 'nomes ainda não estão cadastrados')}: toque para cadastrar.</p>` : ''}`;
+}
+A.relCliente = d => {
+  S.relCli = d.k;
+  abrirSheet(() => {
+    const D = S.rel.dados; if (!D) return cab('Cliente');
+    const c = comprasPorCliente(entre(D.todos, D.ini, D.fim)).find(x => x.k === S.relCli);
+    if (!c) return cab('Cliente') + vazio('user', 'Sem compras no período');
+    const prods = Object.entries(c.prods).sort((a, b) => b[1].v - a[1].v);
+    return `${cab(esc(c.nome), `${dataCurta(D.ini)}${Math.round((D.fim - D.ini) / DIA) > 1 ? ' até ' + dataCurta(maisDias(D.fim, -1)) : ''}`)}
+      <div class="numeros painel-n" style="margin-top:0">
+        <div class="destaque"><span>Comprou</span><b>${brl(c.total)}</b></div>
+        <div><span>Compras</span><b>${c.compras}</b></div>
+        <div><span>Média por compra</span><b>${brl(r2(c.total / c.compras))}</b></div>
+        <div><span>Última</span><b>${dataHora(c.datas.sort().pop())}</b></div></div>
+      <h4 class="subtitulo">O que comprou</h4>
+      <div class="cartao">${hbarras(prods.map(([n, x]) => ({ n: esc(n), v: x.v, txt: brl(x.v), sub: `${x.q}×` })))}</div>
+      ${c.cad ? '' : `<div class="rodape-sheet"><button class="btn marca gg bloco" data-a="relCadastrar" data-nome="${esc(c.nome)}">${svg('plus')}Cadastrar ${esc(c.nome)}</button>
+        <p class="muted pequeno" style="margin:0;text-align:center">As próximas compras com esse nome já contam para o cadastro.</p></div>`}`;
+  }, { dinamica: true });
+};
+A.relCadastrar = async (d, el) => {
+  el.disabled = true;
+  let x = clientePorNome(d.nome);
+  if (!x) { x = await db.insert('clientes', { nome: d.nome.trim().replace(/\s+/g, ' ') }); S.clientes.push(x); }
+  S.relCli = 'id:' + x.id; toast(`${x.nome} cadastrado`); render(); repintarDinamicas();
 };
 const dataCurta = d => d.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' }).replace('.', '');
 A.relPer = d => { S.rel.periodo = d.k; carregarRelatorio(); };
