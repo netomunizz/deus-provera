@@ -219,7 +219,6 @@ db.onChange(t => {
   timerRecarga = setTimeout(seguro(async () => {
     const ts = [...filaRecarga]; filaRecarga.clear();
     if (ts.includes('*')) await carregar('*'); else await Promise.all(ts.map(carregar));
-    if (tem('admin', 'caixa') && pagasNaCozinha().length) await tirarPagasDaCozinha();
     atualizarTela();
   }), 250);
 });
@@ -931,7 +930,7 @@ A.enviarPedido = async (d, el) => {
   S.carrinho = novoCarrinho();
   await fecharTodas(); render();
   toast(`${tituloTxt(p)} enviado para a cozinha`);
-  if (d.receber) A.cobrar({ id: p.id });
+  if (d.receber) A.cobrar({ id: p.id, cozinha: true });
 };
 
 // ---------- alterações em pedidos ----------
@@ -1676,11 +1675,12 @@ A.evSalvar = async (d, el) => {
 };
 
 // ---------- receber (uma ou várias comandas) ----------
-A.cobrar = d => abrirPagamento([d.id]);
-function abrirPagamento(ids) {
+A.cobrar = d => abrirPagamento([d.id], { manterCozinha: !!d.cozinha });
+// manterCozinha: "Enviar e receber agora": pagou antes, a cozinha ainda vai fazer (sai quando a cozinha entregar)
+function abrirPagamento(ids, op = {}) {
   const peds = ids.map(pedido).filter(emAberto);
   if (!peds.length) { toast('Essa comanda não está mais aberta', true); return; }
-  S.pag = { ids: peds.map(p => p.id), tipo: 'R$', desc: '', pags: [], foco: null };
+  S.pag = { ids: peds.map(p => p.id), tipo: 'R$', desc: '', pags: [], foco: null, manterCozinha: !!op.manterCozinha };
   abrirSheet(sheetPagamento, {
     dinamica: true,
     depois: sh => { const i = sh.querySelector('[data-foco]'); if (i) { i.focus(); i.select(); S.pag.foco = null; } },
@@ -1819,7 +1819,7 @@ A.pagConfirmar = async (d, el) => {
             pago: true, pago_em: agora, pago_por: S.me.nome, caixa_id: cx.id, pagamento_grupo: grupo,
             desconto: descs[i], total: totais[i], troco: trocos[i],
             pagamentos: pags.map((x, j) => ({ forma: x.forma, valor: porForma[j][i] })).filter(x => x.valor > 0),
-            ...entregarAoPagar(atual), // pagou = tudo entregue: sai da cozinha
+            ...(S.pag.manterCozinha ? {} : entregarAoPagar(atual)), // pagou = tudo entregue: sai da cozinha
           }, { versao: atual.versao || 0 });
           break;
         } catch (e) { if (e.message !== 'CONFLITO' || tentativa >= 4) throw e; }

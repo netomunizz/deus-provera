@@ -4,7 +4,7 @@
 
 - **Receber mais rápido:** total grande no topo; um toque na forma já põe o valor todo. Dá para dividir com a mesma forma mais de uma vez (2 Pix, 2 cartões...). Desconto fica guardado em "Dar desconto".
 - **Troco em notas:** quando tem troco em dinheiro, o sistema mostra quais notas dar (a combinação com menos notas e mais um ou dois jeitos com notas menores).
-- **Comanda paga sai da cozinha sempre**, inclusive em "Enviar e receber agora". Cancelar o recebimento devolve para a cozinha como estava.
+- **Comanda recebida no caixa sai da cozinha**, seja qual for o andamento. Cancelar o recebimento devolve para a cozinha como estava. Exceção pedida pelo dono: "Enviar e receber agora" (pagou antes) continua na cozinha até a cozinha entregar.
 - **Som de comanda nova no caixa:** agora toca também quando a comanda vem de outro aparelho usando o mesmo usuário (antes só tocava se fosse outro usuário).
 - **Fechar caixa:** resumo em cartões (total, cada forma, dinheiro que deve ter na gaveta) e passos 1 e 2. Uma confirmação só.
 - **Caixa gravado** sem conferência aparece como "gravado", não mais "falta conferir".
