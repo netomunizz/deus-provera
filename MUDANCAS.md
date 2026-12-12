@@ -1,8 +1,11 @@
 # Registro de mudanças
 
-## 2026-12-12 · Som de comanda nova toca 2 vezes
+## 2026-12-12 · Comanda nova destacada no caixa e som sem atraso
 
-- O aviso de comanda nova (plim) agora toca duas vezes seguidas, para chamar mais atenção.
+- O aviso de comanda nova (plim) toca duas vezes seguidas.
+- **Comanda nova fica amarela, com a etiqueta "NOVA", e sobe para o topo** da lista do caixa até alguém abrir (no máximo 10 minutos). No computador, o título da aba mostra "(1) Nova comanda".
+- **Som sem atraso:** no celular o som "adormecia" e só tocava no próximo toque na tela. Agora o sistema acorda o som antes de tocar e, no celular, também vibra.
+- **Reserva:** a cada 15 segundos o caixa e a cozinha conferem se chegou comanda nova, caso a conexão em tempo real caia.
 
 ## 2026-12-11 · Relatórios em abas, caixa com relatório e busca por data
 

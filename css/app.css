@@ -1088,3 +1088,9 @@ body:has(.login) { background: var(--brasa-1, #2a1008); }
 .busca-cli .input { padding-left: 42px; font-size: 16px; min-height: 50px; }
 .voltar-cli { margin-bottom: 12px; }
 .voltar-cli svg { transform: rotate(180deg); }
+
+/* comanda nova chegando no caixa */
+.cmd.nova { border-color: var(--sol, #f4c20d); box-shadow: 0 0 0 3px rgba(244, 194, 13, .55); background: color-mix(in srgb, #f4c20d 12%, var(--sup)); animation: pulsa-nova 1.6s ease-in-out infinite; }
+.tag-nova { display: inline-block; margin-right: 6px; padding: 1px 7px; border-radius: 999px; background: #f4c20d; color: #3a2a00; font-size: 11px; font-weight: 800; letter-spacing: .04em; vertical-align: 2px; }
+@keyframes pulsa-nova { 50% { box-shadow: 0 0 0 6px rgba(244, 194, 13, .18); } }
+@media (prefers-reduced-motion: reduce) { .cmd.nova { animation: none; } }

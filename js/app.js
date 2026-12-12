@@ -258,7 +258,7 @@ function bip() {
 function plim() {
   try {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
-    if (audioCtx.state === 'suspended') audioCtx.resume();
+    if (audioCtx.state !== 'running') { audioCtx.resume().then(() => { if (audioCtx.state === 'running') plim(); }).catch(() => { }); return; }
     // toca o plim duas vezes
     [0, 0.95].flatMap(d => [[d, 1318.5], [d + 0.16, 1760], [d + 0.32, 2093]]).forEach(([t, f]) => {
       const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t0 = audioCtx.currentTime + t;
@@ -274,12 +274,23 @@ document.addEventListener('pointerdown', () => {
   try { audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)(); if (audioCtx.state === 'suspended') audioCtx.resume(); } catch { }
 }, { passive: true });
 const criadasAqui = new Set();
+// comandas que chegaram de outro aparelho: ficam destacadas até alguém abrir (no máximo 10 minutos)
+S.novasCx = new Map();
+const NOVA_MAX = 10 * 60000;
+const ehNova = id => { const t = S.novasCx.get(id); if (t && Date.now() - t < NOVA_MAX) return true; if (t) S.novasCx.delete(id); return false; };
+const TITULO_BASE = document.title;
+function tituloAviso() {
+  const n = [...S.novasCx.keys()].filter(ehNova).length;
+  document.title = n ? `(${n}) ${n > 1 ? 'Comandas novas' : 'Nova comanda'} · ${TITULO_BASE}` : TITULO_BASE;
+}
 function avisarNovos(lista) {
   const ids = new Set(lista.filter(p => p.status === 'novo').map(p => p.id + ':' + (p.itens || []).length));
   // só não avisa das comandas lançadas neste aparelho (várias pessoas podem usar o mesmo usuário)
   const novas = S.cmdConhecidas ? lista.filter(p => !S.cmdConhecidas.has(p.id) && !criadasAqui.has(p.id) && p.status !== 'cancelado' && !p.pago) : [];
   if (novas.length && tem('admin', 'caixa')) {
-    plim();
+    const agora = Date.now(); novas.forEach(p => S.novasCx.set(p.id, agora));
+    plim(); try { navigator.vibrate?.([220, 120, 220]); } catch { }
+    tituloAviso();
     toast(novas.length > 1 ? `${novas.length} comandas novas chegaram` : `Nova comanda: ${tituloTxt(novas[0])}`);
   } else if (S.conhecidos && (S.me.papel === 'cozinha' || S.view === 'cozinha')) {
     if ([...ids].some(k => !S.conhecidos.has(k))) bip();
@@ -287,6 +298,16 @@ function avisarNovos(lista) {
   S.conhecidos = ids;
   S.cmdConhecidas = new Set(lista.map(p => p.id));
 }
+setInterval(async () => {
+  if (!S.me || document.visibilityState !== 'visible' || !tem('admin', 'caixa', 'cozinha')) return;
+  try {
+  const antes = S.pedidos.length, ult = S.pedidos.reduce((m, p) => p.criado_em > m ? p.criado_em : m, '');
+  await carregar('pedidos');
+  const depois = S.pedidos.reduce((m, p) => p.criado_em > m ? p.criado_em : m, '');
+  if (S.pedidos.length !== antes || depois !== ult) atualizarTela();
+  } catch { } // sem internet: tenta de novo na próxima
+}, 15000);
+setInterval(() => { if (S.novasCx.size) tituloAviso(); }, 30000);
 setInterval(() => {
   if (S.me && ['cozinha', 'pedidos', 'caixa'].includes(S.view) && !digitandoNoMain() && !S.sheets.length) render();
 }, 20000);
@@ -528,10 +549,11 @@ function linhaComanda(p, { juntar = false } = {}) {
     : ehDelivery(p) ? svg('bike') : p.cliente_nome ? `<b>${esc(p.cliente_nome.trim()[0].toUpperCase())}</b>` : svg('store');
   const entregues = p.itens.filter(i => i.entregue).reduce((s, i) => s + i.qtd, 0);
   const total = p.itens.reduce((s, i) => s + i.qtd, 0);
-  return `<button class="cmd ${sel ? 'sel' : ''} ${p.status === 'cancelado' ? 'cancelado' : ''}" data-a="${juntar ? 'marcar' : 'abrirComanda'}" data-id="${p.id}" ${juntar ? `aria-pressed="${sel}"` : ''}>
+  const nova = !juntar && !p.pago && p.status !== 'cancelado' && ehNova(p.id);
+  return `<button class="cmd ${sel ? 'sel' : ''} ${nova ? 'nova' : ''} ${p.status === 'cancelado' ? 'cancelado' : ''}" data-a="${juntar ? 'marcar' : 'abrirComanda'}" data-id="${p.id}" ${juntar ? `aria-pressed="${sel}"` : ''}>
     ${juntar ? `<span class="marcar">${svg('check', 'p')}</span>` : ''}
     <span class="selo ${ehDelivery(p) ? 'delivery' : ''}">${selo}</span>
-    <span class="meio"><b>${titulo(p)}</b>
+    <span class="meio"><b>${nova ? '<span class="tag-nova">NOVA</span>' : ''}${titulo(p)}</b>
       <span class="l">${subtitulo(p)}</span>
       <span class="l">${estado(p)}${seloTempo(p)}${chipDelivery(p)}${p.pago ? '<span class="estado e-pago">Pago</span>' : ''}${entregues && entregues < total ? `<span class="muted">${entregues} de ${total} entregues</span>` : ''}</span></span>
     <span class="fim"><b>${brl(p.pago ? p.total : p.subtotal)}</b><small>${qtdItens(p)}</small></span>
@@ -1058,7 +1080,7 @@ A.excluirComanda = async d => {
 };
 
 // ---------- comanda (abrir / editar) ----------
-A.abrirComanda = d => { S.comandaId = d.id; abrirSheet(sheetComanda, { dinamica: true }); };
+A.abrirComanda = d => { if (S.novasCx.delete(d.id)) { tituloAviso(); setTimeout(() => S.sheets.length <= 1 && render(), 0); } S.comandaId = d.id; abrirSheet(sheetComanda, { dinamica: true }); };
 function sheetComanda() {
   const p = pedido(S.comandaId);
   if (!p) return cab('Comanda') + vazio('info', 'Comanda não encontrada');
@@ -1281,7 +1303,7 @@ VIEWS.caixa = () => {
       ${abertas.length > 1 && !S.juntar ? `<button class="btn peq suave" data-a="juntar">${svg('layers', 'p')}Juntar</button>` : ''}</div>
     ${S.juntar ? `<div class="aviso-juntar">${svg('layers')}<span>Toque nas comandas que vão ser pagas juntas</span>
       <button class="btn peq fantasma" data-a="sairJuntar">Cancelar</button></div>` : ''}
-    ${abertas.length ? `<div class="cmds">${abertas.map(p => linhaComanda(p, { juntar: S.juntar })).join('')}</div>`
+    ${abertas.length ? `<div class="cmds">${(S.juntar ? abertas : [...abertas.filter(p => ehNova(p.id)), ...abertas.filter(p => !ehNova(p.id))]).map(p => linhaComanda(p, { juntar: S.juntar })).join('')}</div>`
       : vazio('checkCircle', 'Nenhuma comanda aberta', 'Tudo recebido por aqui.')}
     ${cx && pagas.length ? `<h3 class="subtitulo">Recebidas neste caixa <span class="conta">${pagas.length}</span></h3>
       <div class="lista-c">${pagas.map(p => `<div class="linha-c venda">
