@@ -2190,7 +2190,18 @@ A.relCadastrar = async (d, el) => {
 };
 const dataCurta = d => d.toLocaleDateString('pt-BR', { weekday: 'short', day: '2-digit', month: '2-digit' }).replace('.', '');
 A.relPer = d => { S.rel.periodo = d.k; carregarRelatorio(); };
-A.relEscolherCli = d => { S.rel.cli = d.k; render(); window.scrollTo(0, 0); };
+A.relEscolherCli = d => { S.rel.cli = d.k; if (!d.k) S.rel.busca = ''; render(); window.scrollTo(0, 0); };
+// busca de cliente no relatório: quem comprou no período e, depois, cadastrados sem compra
+function listaRelCli(peds) {
+  const t = normNome(S.rel.busca || '');
+  if (!t) return blocoClientes(peds);
+  const lista = comprasPorCliente(peds).filter(c => normNome(c.nome).includes(t));
+  const sem = S.clientes.filter(c => normNome(c.nome).includes(t) && !lista.some(x => x.k === 'id:' + c.id)).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
+  if (!lista.length && !sem.length) return vazio('search', 'Nenhum cliente com esse nome', 'Confira a escrita ou escolha outro período.');
+  return `${lista.length ? blocoClientes(peds.filter(p => { const ch = chaveCliente(p); return ch && lista.some(c => c.k === ch.k); })) : ''}
+    ${sem.length ? `<p class="muted pequeno" style="margin:12px 2px 6px">Cadastrados sem compra nesse período</p><div class="lista-c">${sem.map(c => `<button class="linha-c" data-a="relEscolherCli" data-k="id:${c.id}"><span class="meio"><b>${esc(c.nome)}</b><span>nenhuma compra no período</span></span>${svg('chevron', 'p')}</button>`).join('')}</div>` : ''}`;
+}
+I.relBusca = (d, el) => { S.rel.busca = el.value; const l = document.getElementById('rel-cli-lista'); if (l && S.rel.peds) l.innerHTML = listaRelCli(S.rel.peds); };
 A.relAba = d => { S.rel.aba = d.k; render(); };
 C.relCliSel = (d, el) => { S.rel.cli = el.value; render(); };
 const periodoTxt = D => `${dataCurta(D.ini)}${Math.round((D.fim - D.ini) / DIA) > 1 ? ' até ' + dataCurta(maisDias(D.fim, -1)) : ''}`;
@@ -2198,21 +2209,18 @@ const periodoTxt = D => `${dataCurta(D.ini)}${Math.round((D.fim - D.ini) / DIA) 
 function relClientes(D, peds) {
   const lista = comprasPorCliente(peds);
   const comNome = r2(lista.reduce((s2, c) => s2 + c.total, 0)), semNome = peds.filter(p => !chaveCliente(p));
-  const nomes = [...lista].sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   const outros = S.clientes.filter(c => !lista.some(x => x.k === 'id:' + c.id)).sort((a, b) => a.nome.localeCompare(b.nome, 'pt-BR'));
   if (S.rel.cli && !lista.some(c => c.k === S.rel.cli) && !outros.some(c => 'id:' + c.id === S.rel.cli)) S.rel.cli = '';
-  const sel = `<label class="campo sel-cli"><span>Cliente</span><select class="input" data-c="relCliSel">
-    <option value="">Todos os clientes (${lista.length})</option>
-    ${nomes.length ? `<optgroup label="Compraram no período">${nomes.map(c => `<option value="${esc(c.k)}" ${S.rel.cli === c.k ? 'selected' : ''}>${esc(c.nome)} · ${brl(c.total)}</option>`).join('')}</optgroup>` : ''}
-    ${outros.length ? `<optgroup label="Cadastrados sem compra no período">${outros.map(c => `<option value="id:${c.id}" ${S.rel.cli === 'id:' + c.id ? 'selected' : ''}>${esc(c.nome)}</option>`).join('')}</optgroup>` : ''}
-  </select></label>`;
+  S.rel.peds = peds;
+  const sel = S.rel.cli ? `<button class="btn suave voltar-cli" data-a="relEscolherCli" data-k="">${svg('chevron', 'p')}Todos os clientes</button>`
+    : `<label class="busca-cli">${svg('search', 'p')}<input class="input" type="search" placeholder="Buscar cliente pelo nome" value="${esc(S.rel.busca || '')}" data-i="relBusca" aria-label="Buscar cliente pelo nome" autocomplete="off"></label>`;
   if (!S.rel.cli) return `<p class="muted pequeno" style="margin:2px 2px 10px">${periodoTxt(D)}</p>${sel}
     <div class="numeros painel-n" style="margin-top:0">
       <div class="destaque"><span>Vendido com nome de cliente</span><b>${brl(comNome)}</b></div>
       <div><span>Clientes</span><b>${lista.length}</b></div>
       <div><span>Média por cliente</span><b>${brl(lista.length ? r2(comNome / lista.length) : 0)}</b></div>
       <div><span>Vendas sem nome</span><b>${semNome.length}</b></div></div>
-    <h3 class="subtitulo">Quanto cada um comprou</h3>${blocoClientes(peds)}`;
+    <h3 class="subtitulo">Quanto cada um comprou</h3><div id="rel-cli-lista">${listaRelCli(peds)}</div>`;
   const c = lista.find(x => x.k === S.rel.cli);
   const nome = c?.nome || outros.find(x => 'id:' + x.id === S.rel.cli)?.nome || '';
   if (!c) return `<p class="muted pequeno" style="margin:2px 2px 10px">${periodoTxt(D)}</p>${sel}${vazio('user', `${esc(nome)} não comprou nesse período`, 'Escolha outro período acima.')}`;

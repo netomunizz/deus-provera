@@ -4,6 +4,7 @@
 
 - **Relatórios** sempre abrem em **Hoje**. Em um dia só não aparecem os blocos de fim de semana.
 - Três abas: **Resumo de vendas**, **Por cliente** (todos ou um cliente escolhido, com cada compra) e **Por grupo** (vendas por grupo de produto, com os produtos de cada um). Todas usam o período escolhido.
+- **Por cliente:** campo para buscar o cliente pelo nome (filtra enquanto digita), sem precisar rolar a lista.
 - **Caixas anteriores:** busca por data.
 - **Relatório do caixa:** imprimir, enviar pelo WhatsApp, copiar ou baixar planilha (abre no Excel). Ao fechar o caixa, o sistema pergunta se quer imprimir ou enviar.
 - **Contar dinheiro** mais compacto, com o total contado sempre à vista.
