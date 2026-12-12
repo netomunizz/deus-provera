@@ -259,7 +259,8 @@ function plim() {
   try {
     audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
     if (audioCtx.state === 'suspended') audioCtx.resume();
-    [[0, 1318.5], [0.16, 1760], [0.32, 2093]].forEach(([t, f]) => {
+    // toca o plim duas vezes
+    [0, 0.95].flatMap(d => [[d, 1318.5], [d + 0.16, 1760], [d + 0.32, 2093]]).forEach(([t, f]) => {
       const o = audioCtx.createOscillator(), g = audioCtx.createGain(), t0 = audioCtx.currentTime + t;
       o.type = 'triangle'; o.frequency.value = f; o.connect(g); g.connect(audioCtx.destination);
       g.gain.setValueAtTime(0.0001, t0); g.gain.exponentialRampToValueAtTime(0.35, t0 + 0.012);

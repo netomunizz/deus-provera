@@ -1,5 +1,9 @@
 # Registro de mudanças
 
+## 2026-12-12 · Som de comanda nova toca 2 vezes
+
+- O aviso de comanda nova (plim) agora toca duas vezes seguidas, para chamar mais atenção.
+
 ## 2026-12-11 · Relatórios em abas, caixa com relatório e busca por data
 
 - **Relatórios** sempre abrem em **Hoje**. Em um dia só não aparecem os blocos de fim de semana.
