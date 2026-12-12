@@ -210,7 +210,12 @@ async function carregar(t = '*') {
     const cx = caixaAberto();
     S.pedidosCaixa = cx ? await db.pedidosDoCaixa(cx.id) : [];
   }
+  // comanda paga de caixa já fechado não fica como "preparando" nem "aguardando entrega"
+  if ((tudo || t === 'pedidos') && tem('admin', 'caixa') && !arrumando && S.pedidos.some(p => pendenteAposPago(p) && (!p.caixa_id || caixaDe(p.caixa_id)?.fechado_em))) {
+    arrumando = true; tirarPagasDaCozinha(true).finally(() => { arrumando = false; });
+  }
 }
+let arrumando = false;
 const filaRecarga = new Set(); let timerRecarga;
 db.onChange(t => {
   if (!S.me) return;
@@ -985,17 +990,29 @@ function statusPelosItens(p, itens) {
 // comanda recebida no caixa = tudo entregue: sai da cozinha. Cada item que o pagamento marcou guarda
 // como a cozinha estava (pago_marcou), para voltar igual se o recebimento for cancelado
 function entregarAoPagar(p) {
-  if (p.status === 'cancelado' || (p.status === 'entregue' && p.itens.every(i => i.entregue))) return {};
+  if (p.status === 'cancelado') return {};
+  const cozinha = !(p.status === 'entregue' && p.itens.every(i => i.entregue));
+  const entrega = ehDelivery(p) && p.entrega !== 'concluida'; // delivery pago = entregue ao cliente
+  if (!cozinha && !entrega) return {};
   const antes = naCozinha(p) ? p.status : 'pronto';
-  return { itens: p.itens.map(i => i.entregue ? i : { ...i, entregue: true, pago_marcou: antes }),
-    status: 'entregue', entregue_em: agoraISO(), entregue_por: S.me.nome };
+  const patch = { itens: p.itens.map(i => ({ ...(cozinha && !i.entregue ? { ...i, entregue: true, pago_marcou: antes } : i),
+    ...(entrega ? { pago_entrega: p.entrega || 'aguardando' } : {}) })) };
+  if (cozinha) Object.assign(patch, { status: 'entregue', entregue_em: agoraISO(), entregue_por: S.me.nome });
+  if (entrega) Object.assign(patch, { entrega: 'concluida', concluido_em: agoraISO() });
+  return patch;
 }
 function voltarParaCozinha(p) {
+  if (p.status === 'cancelado') return {};
   const marcados = (p.itens || []).filter(i => i.pago_marcou);
-  if (!marcados.length || p.status === 'cancelado') return {};
-  const antes = ['novo', 'preparo', 'pronto'].includes(marcados[0].pago_marcou) ? marcados[0].pago_marcou : 'pronto';
-  return { itens: p.itens.map(i => { if (!i.pago_marcou) return i; const { pago_marcou, ...r } = i; return { ...r, entregue: false }; }),
-    status: antes, entregue_em: null, entregue_por: null, ...(antes === 'pronto' ? {} : { pronto_em: null }) };
+  const ent = (p.itens || []).find(i => i.pago_entrega)?.pago_entrega;
+  if (!marcados.length && !ent) return {};
+  const patch = { itens: p.itens.map(i => { const { pago_marcou, pago_entrega, ...r } = i; return pago_marcou ? { ...r, entregue: false } : r; }) };
+  if (marcados.length) {
+    const antes = ['novo', 'preparo', 'pronto'].includes(marcados[0].pago_marcou) ? marcados[0].pago_marcou : 'pronto';
+    Object.assign(patch, { status: antes, entregue_em: null, entregue_por: null, ...(antes === 'pronto' ? {} : { pronto_em: null }) });
+  }
+  if (ent) Object.assign(patch, { entrega: ['aguardando', 'saiu'].includes(ent) ? ent : 'aguardando', concluido_em: null });
+  return patch;
 }
 A.entregar = async d => {
   const p = await mudarPedido(d.id, x => ({ itens: x.itens.map(i => ({ ...i, entregue: true, novo: false })), status: 'entregue', entregue_em: agoraISO(), entregue_por: S.me.nome }));
@@ -1355,10 +1372,13 @@ F.abrirCaixa = async f => {
   await tirarPagasDaCozinha();
 }
 // comanda já paga de um caixa fechado não fica presa na fila da cozinha
-const pagasNaCozinha = () => S.pedidos.filter(p => p.pago && naCozinha(p));
-async function tirarPagasDaCozinha() {
-  for (const p of pagasNaCozinha()) {
-    await mudarPedido(p.id, x => x.pago && naCozinha(x) ? entregarAoPagar(x) : null).catch(() => { });
+// paga mas ainda na cozinha ou com delivery em aberto
+const pendenteAposPago = p => p.pago && p.status !== 'cancelado' && (naCozinha(p) || (ehDelivery(p) && p.entrega !== 'concluida'));
+const pagasNaCozinha = () => S.pedidos.filter(pendenteAposPago);
+// soCaixaFechado: arrumação automática; não mexe no que foi pago antes de fazer num caixa ainda aberto
+async function tirarPagasDaCozinha(soCaixaFechado = false) {
+  for (const p of pagasNaCozinha().filter(p => !soCaixaFechado || !p.caixa_id || caixaDe(p.caixa_id)?.fechado_em)) {
+    await mudarPedido(p.id, x => pendenteAposPago(x) ? entregarAoPagar(x) : null).catch(() => { });
   }
 };
 A.fecharCaixa = async () => {

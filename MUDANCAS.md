@@ -7,6 +7,7 @@
 - **Comanda recebida no caixa sai da cozinha**, seja qual for o andamento. Cancelar o recebimento devolve para a cozinha como estava. Exceção pedida pelo dono: "Enviar e receber agora" (pagou antes) continua na cozinha até a cozinha entregar.
 - **Som de comanda nova no caixa:** agora toca também quando a comanda vem de outro aparelho usando o mesmo usuário (antes só tocava se fosse outro usuário).
 - **Fechar caixa:** resumo em cartões (total, cada forma, dinheiro que deve ter na gaveta) e passos 1 e 2. Uma confirmação só.
+- **Delivery recebido no caixa fica "Entregue"** (não fica mais "Aguardando"/"Saiu para entrega"). Cancelar o recebimento volta a etapa de antes. Pago antes ("Enviar e receber agora") fica em aberto até a entrega ou até fechar o caixa. Os deliverys pagos de caixas já fechados se acertam sozinhos quando o Administrador abre o sistema.
 - **Caixa gravado** sem conferência aparece como "gravado", não mais "falta conferir".
 - **Comandas excluídas** ficam 30 minutos para voltar; depois somem das listas (continuam contando no relatório de excluídas).
 - **Relatórios:** fim de semana agora é sexta, sábado e domingo. Novo bloco "Por cliente": quanto cada um comprou e o quê.
