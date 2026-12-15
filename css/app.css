@@ -1223,3 +1223,118 @@ div.linha-c { cursor: default; }
   .rel-abas button::after { left: 6px; right: 6px; }
   .rel-per { -webkit-mask-image: linear-gradient(90deg, #000 85%, transparent); mask-image: linear-gradient(90deg, #000 85%, transparent); padding-right: 40px; }
 }
+
+/* ============================================================
+   Acabamento: o mesmo visual de sempre, com detalhes mais finos
+   e animações leves. Cores, tamanhos e posições não mudam.
+   Vale para o modo claro.
+   ============================================================ */
+@keyframes ent-sobe { from { opacity: 0; transform: translateY(8px); } }
+@keyframes ent-pop { 0% { transform: scale(.7); } 65% { transform: scale(1.05); } 100% { transform: scale(1); } }
+@keyframes ent-folha { from { transform: translateY(100%); } 75% { transform: translateY(-.6%); } to { transform: none; } }
+
+:root:not([data-tema="escuro"]) {
+  --mola: cubic-bezier(.16, 1, .3, 1);
+  --pulo: cubic-bezier(.34, 1.4, .64, 1);
+  --sombra-1: 0 0 0 1px rgba(24, 24, 27, .02), 0 1px 2px rgba(24, 24, 27, .05), 0 2px 6px -2px rgba(24, 24, 27, .06);
+  --sombra-2: 0 0 0 1px rgba(24, 24, 27, .02), 0 2px 4px rgba(24, 24, 27, .04), 0 14px 30px -14px rgba(24, 24, 27, .22);
+
+  /* Topo e menu: vidro fosco com sombra fina no lugar da linha dura */
+  & .topo { border-bottom-color: rgba(24, 24, 27, .06); box-shadow: 0 6px 20px -16px rgba(24, 24, 27, .35); }
+  & .nav { border-top-color: rgba(24, 24, 27, .06); box-shadow: 0 -6px 20px -16px rgba(24, 24, 27, .35); }
+  & .topo .marca img { box-shadow: 0 2px 6px -2px rgba(24, 24, 27, .25); }
+  & .btn-topo { box-shadow: var(--sombra-1); transition: transform .16s var(--pulo), box-shadow .2s, background-color .2s; }
+  & .btn-topo:active { transform: scale(.95); }
+
+  /* Cartões: borda mais leve, sombra em camadas */
+  & .cartao, & .cmd, & .prato, & .ticket, & .painel-caixa { border-color: rgba(24, 24, 27, .07); box-shadow: var(--sombra-1); }
+  & .ticket { box-shadow: var(--sombra-2); }
+  & .cmd, & .prato { transition: transform .22s var(--mola), box-shadow .25s ease, border-color .2s; }
+  & .cmd:active, & .prato:active { transform: scale(.985); }
+  @media (hover: hover) and (pointer: fine) {
+    & .cmd:hover, & .prato:hover { transform: translateY(-2px); box-shadow: var(--sombra-2); }
+  }
+  & .cmd.sel { box-shadow: 0 0 0 2px var(--marca), var(--sombra-2); }
+
+  /* Botões: um fio de luz por cima e toque com mola */
+  & .btn { transition: transform .16s var(--pulo), background-color .15s, border-color .15s, box-shadow .2s, filter .2s; }
+  & .btn:active { transform: scale(.96); }
+  & .btn:not(.marca, .sol, .verde, .escuro, .fantasma, .perigo) { box-shadow: var(--sombra-1); border-color: rgba(24, 24, 27, .12); }
+  & .btn.marca { background-image: linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, 0)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 8px 18px -8px color-mix(in srgb, var(--marca) 75%, transparent); }
+  & .btn.verde { background-image: linear-gradient(180deg, rgba(255, 255, 255, .12), rgba(255, 255, 255, 0)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .18), 0 8px 18px -8px color-mix(in srgb, var(--verde) 75%, transparent); }
+  & .btn.sol { background-image: linear-gradient(180deg, rgba(255, 255, 255, .22), rgba(255, 255, 255, 0)); box-shadow: inset 0 1px 0 rgba(255, 255, 255, .35), 0 8px 18px -10px color-mix(in srgb, var(--sol) 90%, transparent); }
+  @media (hover: hover) and (pointer: fine) {
+    & .btn:not(:disabled):hover { filter: brightness(1.03); box-shadow: var(--sombra-2); }
+  }
+  & .pilula-btn { transition: transform .16s var(--pulo), background-color .2s, color .2s, border-color .2s; }
+  & .pilula-btn:active { transform: scale(.95); }
+
+  /* Campos: foco com aro macio */
+  & .input { transition: border-color .2s, box-shadow .25s var(--mola); }
+  & .input:focus { box-shadow: 0 0 0 4px color-mix(in srgb, var(--marca) 14%, transparent); }
+
+  /* Menu de baixo: a pílula da aba escolhida acende com um pulinho */
+  & .nav button:active .pilula { transform: scale(.92); }
+  & .nav button .pilula { transition: transform .16s var(--pulo), background-color .2s; }
+  & .nav button.ativa .pilula { box-shadow: 0 4px 12px -4px color-mix(in srgb, var(--sol) 90%, transparent); }
+  & body.entrou .nav button.ativa .pilula { animation: ent-pop .45s var(--mola); }
+  & body.pc .nav button { transition: background-color .2s, color .2s; }
+
+  /* Janela que sobe: mola suave e fundo desfocado */
+  & .fundo-sheet { backdrop-filter: blur(2px); -webkit-backdrop-filter: blur(2px); }
+  & .sheet { animation: ent-folha .42s var(--mola); }
+  & #toast { transition-timing-function: var(--pulo); }
+
+  /* Ao trocar de tela, o conteúdo chega em cascata */
+  & body.entrou main > * { animation: ent-sobe .4s var(--mola) backwards; }
+  & body.entrou main > :nth-child(2) { animation-delay: .04s; }
+  & body.entrou main > :nth-child(3) { animation-delay: .08s; }
+  & body.entrou main > :nth-child(n+4) { animation-delay: .12s; }
+  & body.entrou :is(.cmd, .ticket, .prato) { animation: ent-sobe .45s var(--mola) backwards; }
+  & body.entrou :is(.cmd, .ticket, .prato):nth-child(2) { animation-delay: .07s; }
+  & body.entrou :is(.cmd, .ticket, .prato):nth-child(3) { animation-delay: .1s; }
+  & body.entrou :is(.cmd, .ticket, .prato):nth-child(4) { animation-delay: .13s; }
+  & body.entrou :is(.cmd, .ticket, .prato):nth-child(5) { animation-delay: .16s; }
+  & body.entrou :is(.cmd, .ticket, .prato):nth-child(n+6) { animation-delay: .19s; }
+}
+
+@keyframes ent-respira { 0%, 100% { box-shadow: 0 0 0 4px var(--verde-suave); } 50% { box-shadow: 0 0 0 7px color-mix(in srgb, var(--verde-suave) 40%, transparent); } }
+@keyframes ent-chama { 0%, 100% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--ambar) 22%, transparent); } 50% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--ambar) 6%, transparent); } }
+@keyframes ent-brilho { 0%, 70% { background-position: 160% 0; } 100% { background-position: -60% 0; } }
+
+:root:not([data-tema="escuro"]) {
+  --grao: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='200' height='200'%3E%3Cfilter id='g'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.8' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix values='0 0 0 0 .1 0 0 0 0 .1 0 0 0 0 .12 0 0 0 .55 0'/%3E%3C/filter%3E%3Crect width='200' height='200' filter='url(%23g)' opacity='.09'/%3E%3C/svg%3E");
+
+  /* Textura leve: um grão fino no fundo e uma luz suave no alto */
+  & body {
+    background-color: var(--fundo);
+    background-image: radial-gradient(120% 55% at 50% -8%, rgba(255, 255, 255, .85), transparent 60%), var(--grao);
+    background-attachment: fixed, scroll;
+  }
+  & .cartao, & .cmd, & .prato, & .ticket, & .painel-caixa, & .faixa-caixa {
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, .6), rgba(255, 255, 255, 0) 40%), var(--grao);
+  }
+
+  /* Faixa do caixa */
+  & .faixa-caixa { border-color: rgba(24, 24, 27, .07); box-shadow: var(--sombra-1); }
+  & .faixa-caixa:not(.fechado) .ponto { animation: ent-respira 2.8s ease-in-out infinite; }
+
+  /* Caixa fechado: ponto que chama e botão que brilha */
+  & .faixa-caixa.fechado {
+    background-color: var(--sol-suave);
+    background-image: linear-gradient(180deg, rgba(255, 255, 255, .5), rgba(255, 255, 255, 0) 55%), var(--grao);
+    border-color: color-mix(in srgb, var(--sol) 60%, var(--linha));
+    box-shadow: 0 0 0 1px rgba(255, 255, 255, .6) inset, 0 6px 16px -10px color-mix(in srgb, var(--sol) 80%, transparent);
+  }
+  & .faixa-caixa.fechado .info > span { font-weight: 700; color: var(--sobre-sol); }
+  & .faixa-caixa.fechado .ponto { animation: ent-chama 2.2s ease-in-out infinite; }
+  & .faixa-caixa.fechado .btn.verde { position: relative; overflow: hidden; }
+  & .faixa-caixa.fechado .btn.verde::after {
+    content: ""; position: absolute; inset: 0; pointer-events: none; border-radius: inherit;
+    background: linear-gradient(105deg, transparent 38%, rgba(255, 255, 255, .35) 50%, transparent 62%) 160% 0 / 250% 100% no-repeat;
+    animation: ent-brilho 4s ease-in-out 1s infinite;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root:not([data-tema="escuro"]) .faixa-caixa .ponto, :root:not([data-tema="escuro"]) .faixa-caixa .btn::after { animation: none !important; }
+}

@@ -107,6 +107,14 @@ const lerTaxa = s => {
   const v = r2(num(t));
   return v >= 0 && v <= TAXA_MAX ? v : null;
 };
+// valor em dinheiro digitado: vazio vale 0; letras ou sinal de menos não valem (devolve null)
+const lerDinheiro = (s, max = 100000) => {
+  const t = String(s ?? '').trim();
+  if (!t) return 0;
+  if (!/^(R\$\s*)?[\d.,\s]+$/.test(t) || !/\d/.test(t)) return null;
+  const v = r2(num(t));
+  return v >= 0 && v <= max ? v : null;
+};
 const taxaTxt = v => r2(v).toFixed(2).replace('.', ',');
 const taxaCarrinho = c => c.tipo === 'delivery' ? (lerTaxa(c.taxa) ?? 0) : 0;
 const totalCarrinho = c => r2(soma(c.itens) + taxaCarrinho(c));
@@ -330,9 +338,11 @@ setInterval(() => {
 const app = $('#app');
 function render() {
   aplicarLayout();
-  if (!S.me) { app.innerHTML = S.semAdmin ? telaPrimeiroAdmin() : telaLogin(); return; }
+  if (!S.me) { render.ultima = null; document.body.classList.remove('entrou'); app.innerHTML = S.semAdmin ? telaPrimeiroAdmin() : telaLogin(); return; }
   const abas = minhasAbas();
   if (!abas.some(a => a.id === S.view)) S.view = INICIAL[S.me.papel];
+  // animação de entrada só quando a pessoa troca de tela (não a cada atualização)
+  document.body.classList.toggle('entrou', render.ultima !== S.view); render.ultima = S.view;
   const contas = {
     cozinha: S.pedidos.filter(p => ['novo', 'preparo'].includes(p.status)).length,
     caixa: S.pedidos.filter(emAberto).length,
@@ -1440,7 +1450,9 @@ A.abrirCaixa = () => {
 F.abrirCaixa = async f => {
   await carregar('caixas');
   if (caixaAberto()) { fecharSheet(); toast('Outro aparelho já abriu o caixa', true); render(); return; }
-  await db.insert('caixas', { aberto_em: agoraISO(), aberto_por: S.me.nome, troco_inicial: r2(num(f.troco.value)) });
+  const troco = lerDinheiro(f.troco.value, 10000);
+  if (troco === null) { toast('Troco inválido: digite só números, como 50,00', true); f.troco.focus(); return; }
+  await db.insert('caixas', { aberto_em: agoraISO(), aberto_por: S.me.nome, troco_inicial: troco });
   await carregar('caixas'); fecharSheet(); render(); repintarDinamicas(); toast('Caixa aberto');
   await tirarPagasDaCozinha();
 }
@@ -1779,7 +1791,9 @@ A.editarCaixa = d => {
 };
 F.editarCaixa = async f => {
   const id = f.dataset.id; if (travado(id)) return;
-  await db.update('caixas', id, { troco_inicial: r2(num(f.troco.value)), obs: f.obs.value.trim() || null });
+  const troco = lerDinheiro(f.troco.value, 10000);
+  if (troco === null) { toast('Troco inválido: digite só números, como 50,00', true); f.troco.focus(); return; }
+  await db.update('caixas', id, { troco_inicial: troco, obs: f.obs.value.trim() || null });
   await carregar('caixas'); await refazerResumo(id);
   fecharSheet(); render(); repintarDinamicas(); toast('Caixa salvo');
 };
