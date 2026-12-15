@@ -1,0 +1,13 @@
+{
+  "name": "nossamesa",
+  "description": "NossaMesa: gestão simples para restaurantes (comandas, cozinha e caixa)",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "rede": "node servidor.js"
+  }
+}

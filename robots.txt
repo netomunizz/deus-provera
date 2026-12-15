@@ -1,0 +1,3 @@
+# Sistema de uso interno: nada aqui deve aparecer em buscadores.
+User-agent: *
+Disallow: /
